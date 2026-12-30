@@ -26,31 +26,18 @@
 
 <body>
     <div class="app-container">
-        <!-- OpenSurv Pro Top Bar (shows Web Admin link when installed, or promo when not installed) -->
+        <!-- OpenSurv Pro Promo Banner (shown only when OpenSurv Pro is not installed) -->
         <div id="opensurvProBanner" class="pro-banner" style="display: none;" role="region"
             aria-label="Tonys OpenSurv Pro">
             <div class="pro-banner-content">
-                <div class="pro-banner-left">
-                    <span id="opensurvProDot" class="status-dot" style="display: none;"></span>
-                    <span id="opensurvProText" class="pro-banner-text">
-                        Want a full remote surveillance dashboard, live stream monitoring, and system telemetry?
-                        Try <strong>Tonys OpenSurv Pro</strong>.
-                    </span>
-                </div>
+                <span class="pro-banner-text">
+                    Want a full remote surveillance dashboard, live stream monitoring, and system telemetry?
+                    Try <strong>Tonys OpenSurv Pro</strong>.
+                </span>
                 <div class="pro-banner-actions">
                     <a id="opensurvProPromoLink" href="https://github.com/BigTonyTones/OpenSurvPro" target="_blank"
                         rel="noopener noreferrer" class="btn btn-primary btn-xs">
                         Try OpenSurv Pro
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                            <polyline points="15 3 21 3 21 9" />
-                            <line x1="10" y1="14" x2="21" y2="3" />
-                        </svg>
-                    </a>
-                    <a id="opensurvProAdminLink" href="#" target="_blank" rel="noopener noreferrer"
-                        class="btn btn-primary btn-xs" style="display: none;">
-                        <span id="opensurvProAdminLabel">Open Web Admin (:5000)</span>
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
@@ -141,6 +128,20 @@
                     </div>
 
                     <div class="header-divider" aria-hidden="true"></div>
+
+                    <!-- OpenSurv Pro Web Admin Link (shown only when installed) -->
+                    <a id="opensurvProAdminLink" href="#" target="_blank" rel="noopener noreferrer"
+                        class="btn btn-secondary pro-admin-link" style="display: none;"
+                        title="Open Tonys OpenSurv Pro Web Admin">
+                        <span id="opensurvProDot" class="status-dot"></span>
+                        OpenSurv Pro Admin
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                            <polyline points="15 3 21 3 21 9" />
+                            <line x1="10" y1="14" x2="21" y2="3" />
+                        </svg>
+                    </a>
 
                     <!-- Primary action -->
                     <button class="btn btn-primary" id="saveBtn">

@@ -1935,50 +1935,35 @@ function toggleTheme() {
 // ===== OpenSurv Pro Detection & Link =====
 async function checkOpenSurvPro() {
     const banner = document.getElementById('opensurvProBanner');
-    const bannerText = document.getElementById('opensurvProText');
     const promoLink = document.getElementById('opensurvProPromoLink');
     const adminLink = document.getElementById('opensurvProAdminLink');
-    const adminLabel = document.getElementById('opensurvProAdminLabel');
     const adminDot = document.getElementById('opensurvProDot');
-    const dismissBtn = document.getElementById('dismissProBannerBtn');
 
     try {
         const response = await fetch(`${API_BASE}/api/opensurv-pro`);
         const data = await response.json();
-        if (!data.success || !banner) return;
+        if (!data.success) return;
 
         if (data.installed) {
-            const port = data.port || 5000;
-            const host = window.location.hostname || 'localhost';
-            const adminUrl = `${window.location.protocol}//${host}:${port}`;
-            const versionSuffix = data.version ? ` v${escapeHtml(data.version)}` : '';
-
-            if (adminDot) {
-                adminDot.style.display = 'inline-block';
-                adminDot.classList.toggle('off', !data.running);
-            }
-            if (bannerText) {
-                bannerText.innerHTML = `<strong>Tonys OpenSurv Pro${versionSuffix}</strong> is installed on this system — Web Admin at <code>${escapeHtml(host)}:${port}</code>`;
-            }
-            if (promoLink) promoLink.style.display = 'none';
-            if (dismissBtn) dismissBtn.style.display = 'none';
+            if (banner) banner.style.display = 'none';
             if (adminLink) {
+                const port = data.port || 5000;
+                const host = window.location.hostname || 'localhost';
+                const adminUrl = `${window.location.protocol}//${host}:${port}`;
                 adminLink.href = adminUrl;
-                adminLink.title = `Open Tonys OpenSurv Pro Web Admin (${adminUrl})`;
+                adminLink.title = data.version
+                    ? `Open Tonys OpenSurv Pro v${data.version} Web Admin (${adminUrl})`
+                    : `Open Tonys OpenSurv Pro Web Admin (${adminUrl})`;
+                if (adminDot) {
+                    adminDot.classList.toggle('off', !data.running);
+                }
                 adminLink.style.display = 'inline-flex';
             }
-            if (adminLabel) {
-                adminLabel.textContent = `OpenSurv Pro Admin (:${port})`;
-            }
-            banner.style.display = 'block';
         } else {
-            if (adminDot) adminDot.style.display = 'none';
             if (adminLink) adminLink.style.display = 'none';
-            if (promoLink) {
-                if (data.repo_url) promoLink.href = data.repo_url;
-                promoLink.style.display = 'inline-flex';
+            if (promoLink && data.repo_url) {
+                promoLink.href = data.repo_url;
             }
-            if (dismissBtn) dismissBtn.style.display = 'inline-flex';
 
             let dismissed = false;
             try {
@@ -1986,7 +1971,7 @@ async function checkOpenSurvPro() {
             } catch (e) {
                 // Ignore storage errors
             }
-            if (!dismissed) {
+            if (banner && !dismissed) {
                 banner.style.display = 'block';
             }
         }
