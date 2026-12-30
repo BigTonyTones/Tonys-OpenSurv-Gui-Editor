@@ -210,6 +210,74 @@ code,
     flex-direction: column;
 }
 
+/* ===== OpenSurv Pro Top Banner & Admin Link ===== */
+.pro-banner {
+    background: var(--bg-tertiary);
+    border-bottom: 1px solid var(--border-color);
+    padding: 0 var(--spacing-xl);
+}
+
+.pro-banner-content {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 10px 0;
+    max-width: 1760px;
+    margin: 0 auto;
+}
+
+.pro-banner-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.pro-banner-text {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.pro-banner-text strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.pro-banner-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pro-banner-actions a {
+    text-decoration: none;
+}
+
+.pro-banner-close {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: var(--border-radius-xs);
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.pro-banner-close:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.pro-admin-link {
+    text-decoration: none;
+    margin-left: 4px;
+}
+
 /* ===== Top Header ===== */
 .app-header {
     background: var(--bg-secondary);
@@ -2117,8 +2185,8 @@ code,
 /* ===== Toast Notifications ===== */
 #toastContainer {
     position: fixed;
-    top: 5rem;
-    right: 1.5rem;
+    bottom: 1.75rem;
+    left: 1.75rem;
     z-index: 2000;
     display: flex;
     flex-direction: column;
@@ -2284,7 +2352,8 @@ code,
 }
 
 @media (max-width: 768px) {
-    .app-header {
+    .app-header,
+    .pro-banner {
         padding: 0 var(--spacing-md);
     }
 

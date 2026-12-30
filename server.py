@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tonys OpenSurv Manager 2.0 - Backend Server
+Tonys OpenSurv Manager 2.1 - Backend Server
 Provides API endpoints for managing monitor1.yml and restarting OpenSurv
 """
 
@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,10 +21,12 @@ import uuid
 
 from updater import GitHubUpdater
 
-VERSION = "2.0"
+VERSION = "2.1"
 PROGRAM_NAME = f"Tonys OpenSurv Manager {VERSION}"
 REPO_OWNER = "BigTonyTones"
 REPO_NAME = "Tonys-OpenSurv-Gui-Editor"
+OPENSURV_PRO_REPO_URL = "https://github.com/BigTonyTones/OpenSurvPro"
+OPENSURV_PRO_PORT = 5000
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, 'web')
@@ -545,6 +548,74 @@ def check_screenshots():
 def check_update():
     result = updater.check_for_updates()
     return jsonify(result)
+
+
+def detect_opensurv_pro():
+    """Detect whether Tonys OpenSurv Pro is installed and/or running on port 5000."""
+    installed = False
+    running = False
+    pro_version = None
+
+    # 1. Check standard OpenSurv Pro install paths on Linux (and parent directory of BASE_DIR)
+    candidate_dirs = [
+        '/home/opensurv/lib',
+        os.path.dirname(BASE_DIR),
+    ]
+
+    for cand_dir in candidate_dirs:
+        surv_py = os.path.join(cand_dir, 'surveillance.py')
+        if os.path.isfile(surv_py):
+            try:
+                with open(surv_py, 'r', encoding='utf-8', errors='ignore') as f:
+                    head = f.read(4096).lower()
+                if 'opensurv pro' in head or 'opensurvpro' in head:
+                    installed = True
+                    ver_file = os.path.join(cand_dir, 'version.txt')
+                    if os.path.isfile(ver_file):
+                        try:
+                            with open(ver_file, 'r', encoding='utf-8', errors='ignore') as vf:
+                                pro_version = vf.read().strip() or None
+                        except OSError:
+                            pass
+                    break
+            except OSError:
+                pass
+
+    # 2. Check if local port 5000 is listening (fast local TCP check)
+    try:
+        with socket.create_connection(('127.0.0.1', OPENSURV_PRO_PORT), timeout=0.4):
+            running = True
+    except OSError:
+        running = False
+
+    # 3. If port 5000 is open but standard files weren't found, verify via lightweight HTTP check
+    if running and not installed:
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{OPENSURV_PRO_PORT}/',
+                headers={'User-Agent': 'Tonys-OpenSurv-Manager'}
+            )
+            with urllib.request.urlopen(req, timeout=0.8) as resp:
+                body = resp.read(8192).decode('utf-8', errors='ignore').lower()
+                if 'opensurv pro' in body or 'opensurvpro' in body:
+                    installed = True
+        except Exception:
+            pass
+
+    return {
+        'success': True,
+        'installed': installed,
+        'running': running if installed else False,
+        'port': OPENSURV_PRO_PORT,
+        'version': pro_version,
+        'repo_url': OPENSURV_PRO_REPO_URL,
+    }
+
+
+@app.route('/api/opensurv-pro', methods=['GET'])
+def get_opensurv_pro_status():
+    return jsonify(detect_opensurv_pro())
 
 
 @app.route('/api/update/perform', methods=['POST'])

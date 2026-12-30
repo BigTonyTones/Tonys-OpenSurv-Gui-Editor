@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tonys OpenSurv Manager 2.0</title>
+    <title>Tonys OpenSurv Manager 2.1</title>
     <meta name="description" content="Configuration manager for OpenSurv camera displays">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,6 +26,50 @@
 
 <body>
     <div class="app-container">
+        <!-- OpenSurv Pro Top Bar (shows Web Admin link when installed, or promo when not installed) -->
+        <div id="opensurvProBanner" class="pro-banner" style="display: none;" role="region"
+            aria-label="Tonys OpenSurv Pro">
+            <div class="pro-banner-content">
+                <div class="pro-banner-left">
+                    <span id="opensurvProDot" class="status-dot" style="display: none;"></span>
+                    <span id="opensurvProText" class="pro-banner-text">
+                        Want a full remote surveillance dashboard, live stream monitoring, and system telemetry?
+                        Try <strong>Tonys OpenSurv Pro</strong>.
+                    </span>
+                </div>
+                <div class="pro-banner-actions">
+                    <a id="opensurvProPromoLink" href="https://github.com/BigTonyTones/OpenSurvPro" target="_blank"
+                        rel="noopener noreferrer" class="btn btn-primary btn-xs">
+                        Try OpenSurv Pro
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                            <polyline points="15 3 21 3 21 9" />
+                            <line x1="10" y1="14" x2="21" y2="3" />
+                        </svg>
+                    </a>
+                    <a id="opensurvProAdminLink" href="#" target="_blank" rel="noopener noreferrer"
+                        class="btn btn-primary btn-xs" style="display: none;">
+                        <span id="opensurvProAdminLabel">Open Web Admin (:5000)</span>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                            <polyline points="15 3 21 3 21 9" />
+                            <line x1="10" y1="14" x2="21" y2="3" />
+                        </svg>
+                    </a>
+                    <button type="button" id="dismissProBannerBtn" class="pro-banner-close"
+                        title="Dismiss" aria-label="Dismiss">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <line x1="18" y1="6" x2="6" y2="18" />
+                            <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <!-- Compact Top Navigation Bar -->
         <header class="app-header">
             <div class="header-content">
@@ -52,7 +96,7 @@
                                     <line x1="14" y1="2" x2="14" y2="5" />
                                 </svg>
                             </a>
-                            <span class="brand-version">v2.0</span>
+                            <span class="brand-version">v2.1</span>
                         </div>
                     </div>
                 </div>
@@ -664,7 +708,7 @@
                             <div>
                                 <div id="updateStatusText" class="update-status-title">Checking for updates...</div>
                                 <div id="updateStatusSubtext" class="update-status-sub">
-                                    Current version: v<span id="currentVersionDisplay">2.0</span>
+                                    Current version: v<span id="currentVersionDisplay">2.1</span>
                                 </div>
                             </div>
                             <div class="update-actions">

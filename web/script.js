@@ -1609,7 +1609,7 @@ async function checkForUpdates() {
         const data = await response.json();
 
         const versionEl = document.getElementById('currentVersionDisplay');
-        const currentVersion = data.current_version || (versionEl ? versionEl.textContent : '2.0');
+        const currentVersion = data.current_version || (versionEl ? versionEl.textContent : '2.1');
         if (versionEl) {
             versionEl.textContent = currentVersion;
         }
@@ -1932,6 +1932,69 @@ function toggleTheme() {
     applyTheme(getCurrentTheme() === 'light' ? 'dark' : 'light', true);
 }
 
+// ===== OpenSurv Pro Detection & Link =====
+async function checkOpenSurvPro() {
+    const banner = document.getElementById('opensurvProBanner');
+    const bannerText = document.getElementById('opensurvProText');
+    const promoLink = document.getElementById('opensurvProPromoLink');
+    const adminLink = document.getElementById('opensurvProAdminLink');
+    const adminLabel = document.getElementById('opensurvProAdminLabel');
+    const adminDot = document.getElementById('opensurvProDot');
+    const dismissBtn = document.getElementById('dismissProBannerBtn');
+
+    try {
+        const response = await fetch(`${API_BASE}/api/opensurv-pro`);
+        const data = await response.json();
+        if (!data.success || !banner) return;
+
+        if (data.installed) {
+            const port = data.port || 5000;
+            const host = window.location.hostname || 'localhost';
+            const adminUrl = `${window.location.protocol}//${host}:${port}`;
+            const versionSuffix = data.version ? ` v${escapeHtml(data.version)}` : '';
+
+            if (adminDot) {
+                adminDot.style.display = 'inline-block';
+                adminDot.classList.toggle('off', !data.running);
+            }
+            if (bannerText) {
+                bannerText.innerHTML = `<strong>Tonys OpenSurv Pro${versionSuffix}</strong> is installed on this system — Web Admin at <code>${escapeHtml(host)}:${port}</code>`;
+            }
+            if (promoLink) promoLink.style.display = 'none';
+            if (dismissBtn) dismissBtn.style.display = 'none';
+            if (adminLink) {
+                adminLink.href = adminUrl;
+                adminLink.title = `Open Tonys OpenSurv Pro Web Admin (${adminUrl})`;
+                adminLink.style.display = 'inline-flex';
+            }
+            if (adminLabel) {
+                adminLabel.textContent = `OpenSurv Pro Admin (:${port})`;
+            }
+            banner.style.display = 'block';
+        } else {
+            if (adminDot) adminDot.style.display = 'none';
+            if (adminLink) adminLink.style.display = 'none';
+            if (promoLink) {
+                if (data.repo_url) promoLink.href = data.repo_url;
+                promoLink.style.display = 'inline-flex';
+            }
+            if (dismissBtn) dismissBtn.style.display = 'inline-flex';
+
+            let dismissed = false;
+            try {
+                dismissed = sessionStorage.getItem('opensurv_pro_banner_dismissed') === '1';
+            } catch (e) {
+                // Ignore storage errors
+            }
+            if (!dismissed) {
+                banner.style.display = 'block';
+            }
+        }
+    } catch (error) {
+        console.debug('OpenSurv Pro check skipped:', error);
+    }
+}
+
 // ===== Event Listeners =====
 document.addEventListener('DOMContentLoaded', () => {
     // Sync theme toggle icon with active theme
@@ -1942,6 +2005,19 @@ document.addEventListener('DOMContentLoaded', () => {
         themeToggleBtn.addEventListener('click', toggleTheme);
     }
 
+    const dismissProBannerBtn = document.getElementById('dismissProBannerBtn');
+    if (dismissProBannerBtn) {
+        dismissProBannerBtn.addEventListener('click', () => {
+            const banner = document.getElementById('opensurvProBanner');
+            if (banner) banner.style.display = 'none';
+            try {
+                sessionStorage.setItem('opensurv_pro_banner_dismissed', '1');
+            } catch (e) {
+                // Ignore storage errors
+            }
+        });
+    }
+
     window.addEventListener('storage', (e) => {
         if (e.key === 'opensurv_theme' && (e.newValue === 'light' || e.newValue === 'dark')) {
             applyTheme(e.newValue, false);
@@ -1949,6 +2025,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     loadConfig();
+    checkOpenSurvPro();
 
     // Header buttons
     document.getElementById('importBtn').addEventListener('click', importConfig);

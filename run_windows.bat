@@ -1,5 +1,5 @@
 @echo off
-TITLE Tonys OpenSurv Manager 2.0
+TITLE Tonys OpenSurv Manager 2.1
 echo Starting OpenSurv Manager...
 echo.
 
