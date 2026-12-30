@@ -4,83 +4,104 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tonys OpenSurv Manager 1.6.1</title>
-    <meta name="description" content="Professional GUI for managing OpenSurv configuration">
+    <title>Tonys OpenSurv Manager 2.0</title>
+    <meta name="description" content="Configuration manager for OpenSurv camera displays">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+        rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('opensurv_theme');
+                if (saved === 'light' || saved === 'dark') {
+                    document.documentElement.setAttribute('data-theme', saved);
+                }
+            } catch (e) {}
+        })();
+    </script>
 </head>
 
 <body>
     <div class="app-container">
-        <!-- Header -->
+        <!-- Compact Top Navigation Bar -->
         <header class="app-header">
             <div class="header-content">
                 <div class="header-left">
-                    <div class="logo">
-                        <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-                            <rect width="32" height="32" rx="8" fill="url(#gradient1)" />
-                            <path d="M16 8L8 12V20L16 24L24 20V12L16 8Z" stroke="white" stroke-width="2"
-                                stroke-linejoin="round" />
-                            <circle cx="16" cy="16" r="3" fill="white" />
-                            <defs>
-                                <linearGradient id="gradient1" x1="0" y1="0" x2="32" y2="32">
-                                    <stop offset="0%" stop-color="#667eea" />
-                                    <stop offset="100%" stop-color="#764ba2" />
-                                </linearGradient>
-                            </defs>
-                        </svg>
-                    </div>
-                    <div class="header-title">
-                        <h1>Tonys OpenSurv Manager 1.6.1</h1>
-                        <p class="subtitle">Configuration System</p>
+                    <div class="header-brand">
+                        <h1><strong>Tonys</strong> <span>OpenSurv Manager</span></h1>
+                        <div class="brand-links">
+                            <a href="https://github.com/BigTonyTones/Tonys-OpenSurv-Gui-Editor" target="_blank"
+                                rel="noopener noreferrer" class="brand-link-icon" title="View on GitHub"
+                                aria-label="GitHub Repository">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                                    <path
+                                        d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z" />
+                                </svg>
+                            </a>
+                            <a href="https://buymeacoffee.com/tonytones" target="_blank" rel="noopener noreferrer"
+                                class="brand-link-icon" title="Buy Me a Coffee" aria-label="Buy Me a Coffee">
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M18 8h1a4 4 0 0 1 0 8h-1" />
+                                    <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z" />
+                                    <line x1="6" y1="2" x2="6" y2="5" />
+                                    <line x1="10" y1="2" x2="10" y2="5" />
+                                    <line x1="14" y1="2" x2="14" y2="5" />
+                                </svg>
+                            </a>
+                            <span class="brand-version">v2.0</span>
+                        </div>
                     </div>
                 </div>
+
                 <div class="header-actions">
-                    <button class="btn btn-secondary" id="importBtn">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
-                        </svg>
-                        Import YAML
-                    </button>
-                    <button class="btn btn-secondary" id="exportBtn">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
-                        </svg>
-                        Export YAML
-                    </button>
-                    <button class="btn btn-secondary" id="backupsBtn" title="View Backups">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        Backups
-                    </button>
-                    <button class="btn btn-secondary" id="headerUpdatesBtn" title="Check for Updates">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M23 4v6h-6"></path>
-                            <path d="M1 20v-6h6"></path>
-                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                        </svg>
-                        Updates
-                    </button>
-                    <button class="btn btn-secondary" id="rawEditorBtn" title="Raw File Editor">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                            <polyline points="14 2 14 8 20 8"></polyline>
-                            <line x1="16" y1="13" x2="8" y2="13"></line>
-                            <line x1="16" y1="17" x2="8" y2="17"></line>
-                            <polyline points="10 9 9 9 8 9"></polyline>
-                        </svg>
-                        Raw Editor
-                    </button>
+                    <!-- File & config tools -->
+                    <div class="toolbar-group" role="group" aria-label="Configuration tools">
+                        <button class="btn btn-secondary" id="importBtn" title="Import YAML from server">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg>
+                            Import
+                        </button>
+                        <button class="btn btn-secondary" id="exportBtn" title="Download monitor1.yml">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="17 8 12 3 7 8" />
+                                <line x1="12" y1="3" x2="12" y2="15" />
+                            </svg>
+                            Export
+                        </button>
+                        <button class="btn btn-secondary" id="backupsBtn" title="View automatic backups">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="12" r="9" />
+                                <polyline points="12 7 12 12 15 15" />
+                            </svg>
+                            Backups
+                        </button>
+                        <button class="btn btn-secondary" id="rawEditorBtn" title="Edit raw YAML file">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <polyline points="16 18 22 12 16 6" />
+                                <polyline points="8 6 2 12 8 18" />
+                            </svg>
+                            Raw YAML
+                        </button>
+                    </div>
+
+                    <div class="header-divider" aria-hidden="true"></div>
+
+                    <!-- Primary action -->
                     <button class="btn btn-primary" id="saveBtn">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        <span class="unsaved-dot" aria-hidden="true"></span>
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
                             <polyline points="17 21 17 13 7 13 7 21" />
@@ -88,154 +109,158 @@
                         </svg>
                         Save Config
                     </button>
-                    <div class="external-links">
-                        <a href="https://github.com/BigTonyTones/Tonys-OpenSurv-Gui-Editor.git" target="_blank"
-                            class="link-icon" title="View on GitHub">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2">
-                                <path
-                                    d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" />
-                            </svg>
-                        </a>
-                        <a href="https://buymeacoffee.com/tonytones" target="_blank" class="link-icon"
-                            title="Buy Me a Coffee">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2">
-                                <path d="M18 8h1a4 4 0 0 1 0 8h-1" />
-                                <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z" />
-                                <line x1="6" y1="1" x2="6" y2="4" />
-                                <line x1="10" y1="1" x2="10" y2="4" />
-                                <line x1="14" y1="1" x2="14" y2="4" />
-                            </svg>
-                        </a>
-                    </div>
-                    <button class="btn btn-secondary" id="settingsBtn" title="System Settings">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <circle cx="12" cy="12" r="3" />
-                            <path
-                                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                        </svg>
-                    </button>
-                    <button class="btn btn-danger-outline" id="rebootBtn" title="Reboot System">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-                            <line x1="12" y1="2" x2="12" y2="12" />
-                        </svg>
-                        Reboot
-                    </button>
-                    <button class="btn btn-danger" id="restartBtn">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+
+                    <!-- Service restart -->
+                    <button class="btn btn-danger-outline" id="restartBtn" title="Save and restart OpenSurv display">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2">
                             <polyline points="23 4 23 10 17 10" />
                             <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
                         </svg>
-                        Restart OpenSurv
+                        Restart
                     </button>
+
+                    <!-- Theme Toggle, Settings & System Menu -->
+                    <button class="btn btn-icon-ghost" id="themeToggleBtn" title="Switch to Light Theme"
+                        aria-label="Switch to Light Theme">
+                        <svg id="themeIconSun" width="19" height="19" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="4" />
+                            <line x1="12" y1="2" x2="12" y2="4" />
+                            <line x1="12" y1="20" x2="12" y2="22" />
+                            <line x1="4.93" y1="4.93" x2="6.34" y2="6.34" />
+                            <line x1="17.66" y1="17.66" x2="19.07" y2="19.07" />
+                            <line x1="2" y1="12" x2="4" y2="12" />
+                            <line x1="20" y1="12" x2="22" y2="12" />
+                            <line x1="4.93" y1="19.07" x2="6.34" y2="17.66" />
+                            <line x1="17.66" y1="6.34" x2="19.07" y2="4.93" />
+                        </svg>
+                        <svg id="themeIconMoon" width="19" height="19" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                            style="display: none;">
+                            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                        </svg>
+                    </button>
+
+                    <button class="btn btn-icon-ghost" id="settingsBtn" title="System Settings">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <circle cx="12" cy="12" r="3" />
+                            <path
+                                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                        </svg>
+                    </button>
+
+                    <div class="dropdown-wrapper">
+                        <button class="btn btn-icon-ghost" id="moreMenuBtn" title="More actions" aria-haspopup="true"
+                            aria-expanded="false">
+                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <circle cx="12" cy="5" r="1.5" fill="currentColor" />
+                                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                                <circle cx="12" cy="19" r="1.5" fill="currentColor" />
+                            </svg>
+                        </button>
+                        <div class="dropdown-menu" id="moreMenu" role="menu">
+                            <button class="dropdown-item" id="headerUpdatesBtn" role="menuitem">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M23 4v6h-6" />
+                                    <path d="M1 20v-6h6" />
+                                    <path
+                                        d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                                </svg>
+                                Check for Updates
+                            </button>
+                            <a class="dropdown-item" href="https://github.com/BigTonyTones/Tonys-OpenSurv-Gui-Editor"
+                                target="_blank" rel="noopener noreferrer" role="menuitem">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path
+                                        d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" />
+                                </svg>
+                                GitHub Repository
+                            </a>
+                            <a class="dropdown-item" href="https://buymeacoffee.com/tonytones" target="_blank"
+                                rel="noopener noreferrer" role="menuitem">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M18 8h1a4 4 0 0 1 0 8h-1" />
+                                    <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z" />
+                                    <line x1="6" y1="1" x2="6" y2="4" />
+                                    <line x1="10" y1="1" x2="10" y2="4" />
+                                    <line x1="14" y1="1" x2="14" y2="4" />
+                                </svg>
+                                Buy Me a Coffee
+                            </a>
+                            <div class="dropdown-divider"></div>
+                            <button class="dropdown-item danger" id="rebootBtn" role="menuitem">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+                                    <line x1="12" y1="2" x2="12" y2="12" />
+                                </svg>
+                                Reboot Server
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
-            <!-- Screens Bar (Sub-header) -->
-
         </header>
 
-        <!-- Main Content -->
+        <!-- Main Workspace -->
         <main class="main-content">
-
-
-            <!-- Content Area -->
             <div class="content-area">
+                <!-- Empty / Welcome State -->
                 <div id="welcomeScreen" class="welcome-screen">
-                    <div class="welcome-content">
-                        <svg width="120" height="120" viewBox="0 0 120 120" fill="none">
-                            <circle cx="60" cy="60" r="60" fill="url(#gradient2)" opacity="0.1" />
-                            <path d="M60 30L30 45V75L60 90L90 75V45L60 30Z" stroke="url(#gradient2)" stroke-width="3"
-                                stroke-linejoin="round" />
-                            <circle cx="60" cy="60" r="12" fill="url(#gradient2)" />
-                            <defs>
-                                <linearGradient id="gradient2" x1="0" y1="0" x2="120" y2="120">
-                                    <stop offset="0%" stop-color="#667eea" />
-                                    <stop offset="100%" stop-color="#764ba2" />
-                                </linearGradient>
-                            </defs>
-                        </svg>
-                        <h2>Welcome to Tonys OpenSurv Manager 1.6.1</h2>
-                        <p>Select a screen from the sidebar or create a new one to get started</p>
+                    <div class="welcome-card">
+                        <div class="welcome-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="1.75">
+                                <rect x="2" y="3" width="20" height="14" rx="2" />
+                                <line x1="8" y1="21" x2="16" y2="21" />
+                                <line x1="12" y1="17" x2="12" y2="21" />
+                                <circle cx="12" cy="10" r="2.5" />
+                            </svg>
+                        </div>
+                        <h2>No screens configured</h2>
+                        <p>Create your first monitor screen or import an existing <code>monitor1.yml</code> file to get
+                            started.</p>
+                        <div class="welcome-actions">
+                            <button class="btn btn-primary" id="welcomeAddScreenBtn">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <line x1="12" y1="5" x2="12" y2="19" />
+                                    <line x1="5" y1="12" x2="19" y2="12" />
+                                </svg>
+                                Create Screen
+                            </button>
+                        </div>
                     </div>
                 </div>
 
+                <!-- Screen Editor Workspace -->
                 <div id="screenEditor" class="screen-editor" style="display: none;">
-                    <div class="editor-header" style="margin-bottom: 20px; align-items: center;">
-                        <div style="flex: 1;">
-                            <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-                                <!-- Tabs injected here -->
-                                <div id="screensList" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
-
-                                <button class="btn-icon-small" id="addScreenBtn" title="Add New Screen"
-                                    style="width: 28px; height: 28px; border-radius: 4px; background: rgba(255,255,255,0.1);">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                        stroke-width="2">
-                                        <line x1="12" y1="5" x2="12" y2="19" />
-                                        <line x1="5" y1="12" x2="19" y2="12" />
-                                    </svg>
-                                </button>
-
-                                <div class="separator-vertical"
-                                    style="width: 1px; height: 20px; background: var(--border-color); margin: 0 8px;">
-                                </div>
-                                <span id="currentFilePath"
-                                    style="font-family: monospace; font-size: 0.75rem; color: var(--text-muted); opacity: 0.6;"></span>
-                            </div>
-
-                            <!-- Compact Controls Row -->
-                            <div class="screen-controls-row"
-                                style="display: flex; align-items: center; gap: 24px; flex-wrap: wrap;">
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                    <label for="screenDuration"
-                                        style="font-size: 0.85rem; color: var(--text-secondary); white-space: nowrap;">Duration:</label>
-                                    <input type="number" id="screenDuration" class="form-input"
-                                        style="width: 60px; height: 30px; padding: 4px 8px;" placeholder="30" min="1">
-                                    <span style="font-size: 0.85rem; color: var(--text-muted);">s</span>
-                                </div>
-
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                    <label for="screenColumns"
-                                        style="font-size: 0.85rem; color: var(--text-secondary); white-space: nowrap;">Cols:</label>
-                                    <input type="number" id="screenColumns" class="form-input"
-                                        style="width: 60px; height: 30px; padding: 4px 8px;" placeholder="2" min="1">
-                                </div>
-
-                                <div class="separator-vertical"
-                                    style="width: 1px; height: 24px; background: var(--border-color);"></div>
-
-                                <label class="toggle-label compact-toggle" style="margin: 0;">
-                                    <input type="checkbox" id="screenRotate90" class="toggle-input">
-                                    <span class="toggle-slider compact-slider"
-                                        style="width: 32px; height: 18px;"></span>
-                                    <span class="toggle-text" style="font-size: 0.85rem;">Rotate 90°</span>
-                                </label>
-
-                                <label class="toggle-label compact-toggle" style="margin: 0;">
-                                    <input type="checkbox" id="screenDisableProbing" class="toggle-input">
-                                    <span class="toggle-slider compact-slider"
-                                        style="width: 32px; height: 18px;"></span>
-                                    <span class="toggle-text" style="font-size: 0.85rem;">No Probe</span>
-                                </label>
-
-                                <label class="toggle-label compact-toggle" style="margin: 0;">
-                                    <input type="checkbox" id="disableAutorotation" class="toggle-input">
-                                    <span class="toggle-slider compact-slider"
-                                        style="width: 32px; height: 18px;"></span>
-                                    <span class="toggle-text" style="font-size: 0.85rem;">Global No-Rotate</span>
-                                </label>
-                            </div>
+                    <!-- Tier 1: Screen Tabs & Config Path -->
+                    <div class="workspace-tabs-bar">
+                        <div class="tabs-left">
+                            <div id="screensList" class="screens-tabs-list"></div>
+                            <button class="btn-add-tab" id="addScreenBtn" title="Add New Screen">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <line x1="12" y1="5" x2="12" y2="19" />
+                                    <line x1="5" y1="12" x2="19" y2="12" />
+                                </svg>
+                                New Screen
+                            </button>
                         </div>
 
-                        <div style="display: flex; gap: 0.75rem; align-items: center;">
-                            <button class="btn btn-sm btn-danger-outline" id="deleteScreenBtn"
-                                style="padding: 6px 12px; height: 32px; font-size: 0.85rem;">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                    stroke-width="2" style="margin-right: 6px;">
+                        <div class="tabs-right">
+                            <span id="currentFilePath" class="file-path-chip" title="Active configuration file"></span>
+                            <button class="btn btn-ghost-danger btn-sm" id="deleteScreenBtn"
+                                title="Delete current screen">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
                                     <polyline points="3 6 5 6 21 6" />
                                     <path
                                         d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
@@ -245,43 +270,92 @@
                         </div>
                     </div>
 
-                    <!-- Cameras/Streams -->
-                    <div class="cameras-panel">
+                    <!-- Tier 2: Compact Screen & Display Settings Strip -->
+                    <div class="screen-controls-bar">
+                        <div class="control-field">
+                            <label for="screenDuration">Duration</label>
+                            <div class="input-with-unit">
+                                <input type="number" id="screenDuration" class="form-input-sm" placeholder="30" min="1">
+                                <span class="input-unit">s</span>
+                            </div>
+                        </div>
+
+                        <div class="control-field">
+                            <label for="screenColumns">Columns</label>
+                            <input type="number" id="screenColumns" class="form-input-sm" placeholder="2" min="1">
+                        </div>
+
+                        <div class="control-divider" aria-hidden="true"></div>
+
+                        <label class="toggle-label compact-toggle">
+                            <input type="checkbox" id="screenRotate90" class="toggle-input">
+                            <span class="toggle-slider compact-slider"></span>
+                            <span class="toggle-text">Rotate 90°</span>
+                        </label>
+
+                        <label class="toggle-label compact-toggle">
+                            <input type="checkbox" id="screenDisableProbing" class="toggle-input">
+                            <span class="toggle-slider compact-slider"></span>
+                            <span class="toggle-text">No Probe</span>
+                        </label>
+
+                        <label class="toggle-label compact-toggle" title="Applies globally across all screens">
+                            <input type="checkbox" id="disableAutorotation" class="toggle-input">
+                            <span class="toggle-slider compact-slider"></span>
+                            <span class="toggle-text">Lock Screen Rotation</span>
+                        </label>
+                    </div>
+
+                    <!-- Camera Streams Section -->
+                    <section class="cameras-panel">
                         <div class="panel-header">
-                            <h3 class="panel-title">Camera Streams</h3>
-                            <div style="display: flex; gap: 0.75rem;">
+                            <div class="panel-title-group">
+                                <h2 class="panel-title">Camera Streams</h2>
+                                <div class="filter-pills" id="cameraFilterPills" role="tablist"
+                                    aria-label="Filter cameras">
+                                    <button type="button" class="filter-pill active" data-filter="all">All <span
+                                            id="countAll">0</span></button>
+                                    <button type="button" class="filter-pill" data-filter="active">Active <span
+                                            id="countActive">0</span></button>
+                                    <button type="button" class="filter-pill" data-filter="disabled">Disabled <span
+                                            id="countDisabled">0</span></button>
+                                </div>
+                            </div>
+
+                            <div class="panel-actions">
                                 <button class="btn btn-secondary" id="retrieveScreenshotsBtn"
-                                    title="Capture updated thumbnails from streams">
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    title="Capture fresh thumbnails from camera streams">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                         stroke-width="2">
                                         <path
                                             d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
                                         <circle cx="12" cy="13" r="4" />
                                     </svg>
-                                    Retrieve Screenshots
+                                    Capture Previews
                                 </button>
-                                <button class="btn btn-accent" id="previewScreenBtn">
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                <button class="btn btn-secondary" id="previewScreenBtn">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                         stroke-width="2">
-                                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                                        <line x1="8" y1="21" x2="16" y2="21" />
-                                        <line x1="12" y1="17" x2="12" y2="21" />
+                                        <rect x="3" y="3" width="7" height="7" rx="1" />
+                                        <rect x="14" y="3" width="7" height="7" rx="1" />
+                                        <rect x="3" y="14" width="7" height="7" rx="1" />
+                                        <rect x="14" y="14" width="7" height="7" rx="1" />
                                     </svg>
-                                    Edit/Preview Layout
+                                    Layout Editor
                                 </button>
                                 <button class="btn btn-primary" id="addCameraBtn">
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                         stroke-width="2">
-                                        <path
-                                            d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                                        <circle cx="12" cy="13" r="4" />
+                                        <line x1="12" y1="5" x2="12" y2="19" />
+                                        <line x1="5" y1="12" x2="19" y2="12" />
                                     </svg>
                                     Add Camera
                                 </button>
                             </div>
                         </div>
+
                         <div id="camerasList" class="cameras-list"></div>
-                    </div>
+                    </section>
                 </div>
             </div>
         </main>
@@ -289,143 +363,142 @@
 
     <!-- Camera Modal -->
     <div id="cameraModal" class="modal">
-        <div class="modal-content">
+        <div class="modal-content modal-md">
             <div class="modal-header">
                 <h2 id="modalTitle">Add Camera</h2>
-                <button class="modal-close" id="modalClose">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <button class="modal-close" id="modalClose" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
                 </button>
             </div>
             <div class="modal-body">
-                <div class="form-group">
-                    <label for="cameraName">Camera Name (Optional)</label>
-                    <input type="text" id="cameraName" class="form-input" placeholder="e.g., Backyard_Door_WideAngle">
-                    <span class="form-hint">Friendly name for this camera (saved as comment in YAML)</span>
+                <div class="form-row-header">
+                    <div class="form-group" style="flex: 1;">
+                        <label for="cameraName">Camera Name</label>
+                        <input type="text" id="cameraName" class="form-input" placeholder="e.g. Driveway Wide">
+                        <span class="form-hint">Saved as a YAML comment above the stream</span>
+                    </div>
+                    <div class="form-group form-toggle-inline">
+                        <label class="toggle-label">
+                            <input type="checkbox" id="cameraEnabled" class="toggle-input" checked>
+                            <span class="toggle-slider"></span>
+                            <span class="toggle-text">Enabled</span>
+                        </label>
+                    </div>
                 </div>
 
                 <div class="form-group">
-                    <label style="display: flex; align-items: center; justify-content: space-between;">
-                        <span>Stream URL *</span>
-                        <button type="button" class="btn btn-sm btn-secondary" id="saveAsAlternateBtn"
-                            style="padding: 4px 12px; font-size: 0.85rem;">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" style="margin-right: 4px;">
-                                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-                                <polyline points="17 21 17 13 7 13 7 21"></polyline>
-                                <polyline points="7 3 7 8 15 8"></polyline>
+                    <div class="label-row">
+                        <label for="cameraUrl">Stream URL <span class="required-mark">*</span></label>
+                        <button type="button" class="btn btn-ghost btn-xs" id="saveAsAlternateBtn">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <line x1="12" y1="5" x2="12" y2="19" />
+                                <line x1="5" y1="12" x2="19" y2="12" />
                             </svg>
                             Save as Alternate
                         </button>
-                    </label>
-                    <input type="text" id="cameraUrl" class="form-input"
+                    </div>
+                    <input type="text" id="cameraUrl" class="form-input mono"
                         placeholder="rtsp://user:password@192.168.1.100:554/stream">
-                    <span class="form-hint">RTSP, HTTP, HTTPS, or file:// URL</span>
+                    <span class="form-hint">Supports RTSP, HTTP, HTTPS, or file:// streams</span>
                 </div>
 
-                <div class="form-group" id="alternateUrlSection" style="display: none;">
-                    <label style="display: flex; align-items: center; justify-content: space-between;">
-                        <span>Alternate URLs (Disabled)</span>
-                        <button type="button" class="btn btn-sm btn-secondary" id="addAlternateUrlBtn"
-                            style="padding: 4px 12px; font-size: 0.85rem;">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" style="margin-right: 4px;">
-                                <line x1="12" y1="5" x2="12" y2="19"></line>
-                                <line x1="5" y1="12" x2="19" y2="12"></line>
-                            </svg>
-                            Add Alternate
+                <div class="form-group alternate-urls-box" id="alternateUrlSection" style="display: none;">
+                    <div class="label-row">
+                        <label>Alternate URLs</label>
+                        <button type="button" class="btn btn-ghost btn-xs" id="addAlternateUrlBtn">
+                            + Add Current
                         </button>
-                    </label>
-                    <div id="alternateUrlsList"
-                        style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
-                        <!-- Alternate URLs will be dynamically added here -->
                     </div>
-                    <span class="form-hint">These URLs are saved but disabled. Click "Activate" to make one the active
+                    <div id="alternateUrlsList" class="alternate-urls-list"></div>
+                    <span class="form-hint">Stored as commented backups. Click Activate to swap with the active
                         URL.</span>
                 </div>
 
-                <div class="form-group">
-                    <label class="toggle-label">
-                        <input type="checkbox" id="cameraEnabled" class="toggle-input" checked>
-                        <span class="toggle-slider"></span>
-                        <span class="toggle-text" style="font-weight: 600;">Camera Enabled</span>
-                    </label>
-                    <span class="form-hint">Uncheck to temporarily disable this camera without deleting it</span>
-                </div>
+                <div class="form-section-divider"></div>
 
-                <div class="form-group">
-                    <label class="toggle-label">
-                        <input type="checkbox" id="cameraImageUrl" class="toggle-input">
-                        <span class="toggle-slider"></span>
-                        <span class="toggle-text">Image URL (not video stream)</span>
-                    </label>
-                </div>
-
-                <div class="form-group">
-                    <label class="toggle-label">
+                <!-- Stream Options Grid -->
+                <div class="options-grid">
+                    <label class="toggle-card">
+                        <div class="toggle-card-info">
+                            <span class="toggle-card-title">Show on Top</span>
+                            <span class="toggle-card-desc">Picture-in-picture overlay</span>
+                        </div>
                         <input type="checkbox" id="cameraShowOnTop" class="toggle-input">
-                        <span class="toggle-slider"></span>
-                        <span class="toggle-text">Show on Top (Picture-in-Picture)</span>
+                        <span class="toggle-slider compact-slider"></span>
                     </label>
-                </div>
 
-                <div class="form-group">
-                    <label class="toggle-label">
+                    <label class="toggle-card">
+                        <div class="toggle-card-info">
+                            <span class="toggle-card-title">Enable Audio</span>
+                            <span class="toggle-card-desc">Play stream audio track</span>
+                        </div>
                         <input type="checkbox" id="cameraEnableAudio" class="toggle-input">
-                        <span class="toggle-slider"></span>
-                        <span class="toggle-text">Enable Audio</span>
+                        <span class="toggle-slider compact-slider"></span>
                     </label>
-                </div>
 
-                <div class="form-group">
-                    <label for="cameraProbeTimeout">Probe Timeout (seconds)</label>
-                    <input type="number" id="cameraProbeTimeout" class="form-input" placeholder="3" min="1">
-                    <span class="form-hint">Time to wait before considering stream unconnectable</span>
-                </div>
+                    <label class="toggle-card">
+                        <div class="toggle-card-info">
+                            <span class="toggle-card-title">Static Image URL</span>
+                            <span class="toggle-card-desc">Snapshot instead of video</span>
+                        </div>
+                        <input type="checkbox" id="cameraImageUrl" class="toggle-input">
+                        <span class="toggle-slider compact-slider"></span>
+                    </label>
 
-                <div class="form-group">
-                    <label for="cameraInitTimeout">Init Timeout (seconds)</label>
-                    <input type="number" id="cameraInitTimeout" class="form-input" placeholder="7" min="1">
-                    <span class="form-hint">Time to wait for stream initialization</span>
-                </div>
-
-                <div class="form-group">
-                    <label for="cameraMpvOptions">Advanced MPV Options</label>
-                    <input type="text" id="cameraMpvOptions" class="form-input"
-                        placeholder="--rtsp-transport=tcp --profile=low-latency">
-                    <span class="form-hint">Advanced options for MPV player</span>
-                </div>
-
-                <div class="form-group">
-                    <label class="toggle-label">
+                    <label class="toggle-card">
+                        <div class="toggle-card-info">
+                            <span class="toggle-card-title">Force Coordinates</span>
+                            <span class="toggle-card-desc">Custom screen position</span>
+                        </div>
                         <input type="checkbox" id="cameraForceCoords" class="toggle-input">
-                        <span class="toggle-slider"></span>
-                        <span class="toggle-text">Use Custom Position (Force Coordinates)</span>
+                        <span class="toggle-slider compact-slider"></span>
                     </label>
                 </div>
 
                 <div id="coordsSection" class="coords-section" style="display: none;">
-                    <div class="coords-grid">
+                    <div class="coords-grid-4">
                         <div class="form-group">
                             <label for="coordX1">X1 (Left)</label>
-                            <input type="number" id="coordX1" class="form-input" placeholder="0" min="0">
+                            <input type="number" id="coordX1" class="form-input mono" placeholder="0" min="0">
                         </div>
                         <div class="form-group">
                             <label for="coordY1">Y1 (Top)</label>
-                            <input type="number" id="coordY1" class="form-input" placeholder="0" min="0">
+                            <input type="number" id="coordY1" class="form-input mono" placeholder="0" min="0">
                         </div>
                         <div class="form-group">
                             <label for="coordX2">X2 (Right)</label>
-                            <input type="number" id="coordX2" class="form-input" placeholder="800" min="0">
+                            <input type="number" id="coordX2" class="form-input mono" placeholder="800" min="0">
                         </div>
                         <div class="form-group">
                             <label for="coordY2">Y2 (Bottom)</label>
-                            <input type="number" id="coordY2" class="form-input" placeholder="600" min="0">
+                            <input type="number" id="coordY2" class="form-input mono" placeholder="600" min="0">
                         </div>
                     </div>
-                    <span class="form-hint">Format: [x1, y1, x2, y2] - Upper left to lower right corner</span>
+                    <span class="form-hint">Coordinates format: [x1, y1, x2, y2] in display pixels</span>
+                </div>
+
+                <div class="form-section-divider"></div>
+
+                <!-- Advanced Settings -->
+                <div class="form-grid-2">
+                    <div class="form-group">
+                        <label for="cameraProbeTimeout">Probe Timeout (s)</label>
+                        <input type="number" id="cameraProbeTimeout" class="form-input mono" placeholder="3" min="1">
+                    </div>
+                    <div class="form-group">
+                        <label for="cameraInitTimeout">Init Timeout (s)</label>
+                        <input type="number" id="cameraInitTimeout" class="form-input mono" placeholder="7" min="1">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="cameraMpvOptions">Advanced MPV Options</label>
+                    <input type="text" id="cameraMpvOptions" class="form-input mono"
+                        placeholder="--rtsp-transport=tcp --profile=low-latency">
                 </div>
             </div>
             <div class="modal-footer">
@@ -435,130 +508,126 @@
         </div>
     </div>
 
-    <!-- Screen Preview Modal -->
+    <!-- Layout Editor Modal (Docked Split-Pane Studio) -->
     <div id="previewModal" class="modal">
-        <div class="modal-content" style="max-width: 90vw; max-height: 90vh;">
-            <div class="modal-header" style="gap: 1rem; align-items: center;">
-                <div class="preview-controls" style="display: flex; gap: 1rem; align-items: center;">
+        <div class="modal-content modal-preview">
+            <div class="modal-header preview-header">
+                <div class="preview-controls">
                     <div class="resolution-picker">
-                        <span style="font-size: var(--font-size-xs); color: var(--text-muted);">Resolution:</span>
+                        <span class="control-label-muted">Display</span>
                         <select id="resPreset">
                             <optgroup label="16:9 Widescreen">
-                                <option value="1280x720">720p (1280x720)</option>
-                                <option value="1366x768">Laptop (1366x768)</option>
-                                <option value="1600x900">HD+ (1600x900)</option>
-                                <option value="1920x1080" selected>1080p (1920x1080)</option>
-                                <option value="2560x1440">1440p (2560x1440)</option>
-                                <option value="3840x2160">4K UHD (3840x2160)</option>
-                                <option value="5120x2880">5K (5120x2880)</option>
-                                <option value="7680x4320">8K (7680x4320)</option>
+                                <option value="1280x720">720p (1280×720)</option>
+                                <option value="1366x768">WXGA (1366×768)</option>
+                                <option value="1600x900">HD+ (1600×900)</option>
+                                <option value="1920x1080" selected>1080p (1920×1080)</option>
+                                <option value="2560x1440">1440p (2560×1440)</option>
+                                <option value="3840x2160">4K UHD (3840×2160)</option>
+                                <option value="5120x2880">5K (5120×2880)</option>
+                                <option value="7680x4320">8K (7680×4320)</option>
                             </optgroup>
-                            <optgroup label="16:10 & Others">
-                                <option value="1280x800">WXGA (1280x800)</option>
-                                <option value="1440x900">WXGA+ (1440x900)</option>
-                                <option value="1920x1200">WUXGA (1920x1200)</option>
-                                <option value="2560x1600">WQXGA (2560x1600)</option>
-                                <option value="1280x1024">5:4 SXGA (1280x1024)</option>
-                                <option value="1024x768">4:3 XGA (1024x768)</option>
+                            <optgroup label="16:10 & Other">
+                                <option value="1280x800">WXGA (1280×800)</option>
+                                <option value="1440x900">WXGA+ (1440×900)</option>
+                                <option value="1920x1200">WUXGA (1920×1200)</option>
+                                <option value="2560x1600">WQXGA (2560×1600)</option>
+                                <option value="1280x1024">5:4 SXGA (1280×1024)</option>
+                                <option value="1024x768">4:3 XGA (1024×768)</option>
                             </optgroup>
                             <option value="custom">Custom...</option>
                         </select>
-                        <div id="customResInputs" style="display: none; align-items: center; gap: 4px;">
+                        <div id="customResInputs" class="custom-res-inputs" style="display: none;">
                             <input type="number" id="resWidth" value="1920" step="1">
-                            <span>x</span>
+                            <span>×</span>
                             <input type="number" id="resHeight" value="1080" step="1">
                         </div>
                     </div>
+
                     <label class="grid-toggle">
                         <input type="checkbox" id="toggleGrid" checked>
-                        <span>Show Grid</span>
+                        <span>Grid</span>
                     </label>
                     <label class="grid-toggle">
                         <input type="checkbox" id="togglePreviewImages" checked>
-                        <span>Show Camera Images</span>
+                        <span>Thumbnails</span>
                     </label>
+                    <span id="previewResolution" class="preview-resolution-badge"></span>
                 </div>
-                <!-- Spacer -->
-                <div style="flex: 1;"></div>
-                <button class="btn btn-secondary" id="previewModalOk">Close</button>
-                <button class="modal-close" id="previewModalClose">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                </button>
+
+                <div class="preview-header-actions">
+                    <button class="btn btn-secondary" id="previewModalOk">Close</button>
+                    <button class="modal-close" id="previewModalClose" aria-label="Close">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <line x1="18" y1="6" x2="6" y2="18" />
+                            <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                    </button>
+                </div>
             </div>
-            <div class="modal-body" style="padding: 0; overflow: hidden; position: relative;">
-                <div id="previewCanvas" class="preview-canvas">
-                    <div id="previewGrid" class="preview-grid"></div>
+
+            <div class="preview-workspace">
+                <!-- Unobstructed Monitor Canvas -->
+                <div class="preview-stage">
+                    <div id="previewCanvas" class="preview-canvas">
+                        <div id="previewGrid" class="preview-grid"></div>
+                    </div>
                 </div>
-                <div class="preview-sidebar-overlay">
-                    <h3 class="preview-sidebar-title">Cameras</h3>
+
+                <!-- Docked Right Inspector Sidebar -->
+                <aside class="preview-inspector">
+                    <div class="inspector-header">
+                        <h3>Cameras</h3>
+                    </div>
                     <div id="previewCameraList" class="preview-camera-list"></div>
 
-                    <!-- Manual Dimensions/Position Entry -->
-                    <div id="manualEntrySection" class="manual-entry-section"
-                        style="display: none; padding: var(--spacing-md); border-top: 1px solid var(--border-color); background: rgba(0,0,0,0.2);">
-                        <h4
-                            style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--primary-light); margin-bottom: var(--spacing-sm);">
-                            Selected Camera</h4>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <!-- Manual Dimensions / Position Inspector -->
+                    <div id="manualEntrySection" class="manual-entry-section" style="display: none;">
+                        <div class="inspector-subheader">Selected Camera</div>
+                        <div class="manual-grid">
                             <div class="form-group-compact">
-                                <label
-                                    style="font-size: 10px; color: var(--text-muted); display: block; margin-bottom: 2px;">X
-                                    Position</label>
-                                <input type="number" id="manualX" class="form-input-compact" style="width: 100%;"
-                                    min="0">
+                                <label for="manualX">X</label>
+                                <input type="number" id="manualX" class="form-input-compact" min="0">
                             </div>
                             <div class="form-group-compact">
-                                <label
-                                    style="font-size: 10px; color: var(--text-muted); display: block; margin-bottom: 2px;">Y
-                                    Position</label>
-                                <input type="number" id="manualY" class="form-input-compact" style="width: 100%;"
-                                    min="0">
+                                <label for="manualY">Y</label>
+                                <input type="number" id="manualY" class="form-input-compact" min="0">
                             </div>
                             <div class="form-group-compact">
-                                <label
-                                    style="font-size: 10px; color: var(--text-muted); display: block; margin-bottom: 2px;">Width</label>
-                                <input type="number" id="manualWidth" class="form-input-compact" style="width: 100%;"
-                                    min="10">
+                                <label for="manualWidth">Width</label>
+                                <input type="number" id="manualWidth" class="form-input-compact" min="10">
                             </div>
                             <div class="form-group-compact">
-                                <label
-                                    style="font-size: 10px; color: var(--text-muted); display: block; margin-bottom: 2px;">Height</label>
-                                <input type="number" id="manualHeight" class="form-input-compact" style="width: 100%;"
-                                    min="10">
+                                <label for="manualHeight">Height</label>
+                                <input type="number" id="manualHeight" class="form-input-compact" min="10">
                             </div>
                         </div>
-                        <!-- Extra Options -->
-                        <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.05);">
-                            <label class="toggle-label compact-toggle" style="margin: 0; justify-content: flex-start;">
+                        <div class="inspector-toggle-row">
+                            <label class="toggle-label compact-toggle">
                                 <input type="checkbox" id="manualShowOnTop" class="toggle-input">
-                                <span class="toggle-slider compact-slider" style="width: 32px; height: 18px;"></span>
-                                <span class="toggle-text"
-                                    style="font-size: 0.75rem; color: var(--warning-color); font-weight: 500;">Always
-                                    Show on Top</span>
+                                <span class="toggle-slider compact-slider"></span>
+                                <span class="toggle-text">Always Show on Top (PiP)</span>
                             </label>
                         </div>
                     </div>
 
                     <div class="preview-help">
-                        <p><strong>Tip:</strong> Click a camera to select it, then drag or use arrow keys to move. Drag
-                            the corner handle to resize, or enter values manually above.</p>
+                        <span><strong>Drag</strong> move</span>
+                        <span><strong>Corner</strong> resize</span>
+                        <span><strong>Arrows</strong> 1px / +Shift 10px</span>
                     </div>
-                </div>
+                </aside>
             </div>
-
         </div>
     </div>
 
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal">
-        <div class="modal-content" style="max-width: 500px;">
+        <div class="modal-content modal-sm">
             <div class="modal-header">
                 <h2 class="modal-title">System Settings</h2>
-                <button class="modal-close" id="settingsModalClose">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <button class="modal-close" id="settingsModalClose" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
@@ -566,62 +635,49 @@
             </div>
             <div class="modal-body">
                 <div class="settings-section">
-                    <h3 style="margin-top: 0; font-size: var(--font-size-base); color: var(--text-primary);">Boot &
-                        Startup</h3>
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <label class="grid-toggle"
-                            style="justify-content: space-between; padding: var(--spacing-sm) 0;">
-                            <div style="display: flex; flex-direction: column; gap: 4px;">
-                                <span style="font-weight: 500; color: var(--text-primary);">Auto-run on system
-                                    boot</span>
-                                <span style="font-size: var(--font-size-xs); color: var(--text-muted);">Launch the GUI
-                                    server automatically when the system starts.</span>
-                            </div>
-                            <input type="checkbox" id="autoStartToggle" style="width: 20px; height: 20px;">
-                        </label>
-                    </div>
+                    <h3 class="settings-heading">Boot & Startup</h3>
+                    <label class="settings-toggle-row">
+                        <div class="settings-row-text">
+                            <span class="settings-row-title">Auto-run on system boot</span>
+                            <span class="settings-row-desc">Start OpenSurv Manager via systemd when Linux boots.</span>
+                        </div>
+                        <input type="checkbox" id="autoStartToggle" class="native-checkbox">
+                    </label>
                 </div>
-                <div class="settings-section"
-                    style="margin-top: var(--spacing-lg); padding-top: var(--spacing-md); border-top: 1px solid var(--border-color);">
-                    <h3 style="font-size: var(--font-size-base); color: var(--text-primary);">Network</h3>
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <label for="serverPort"
-                            style="display: block; margin-bottom: 8px; color: var(--text-secondary); font-size: var(--font-size-sm);">Server
-                            Port</label>
-                        <div style="display: flex; gap: 12px; align-items: center;">
-                            <input type="number" id="serverPort" class="form-input" style="width: 120px;"
-                                placeholder="6453" min="1024" max="65535">
-                            <span style="font-size: var(--font-size-xs); color: var(--text-muted); line-height: 1.4;">
-                                ⚠️ Changing the port will require you to refresh or manually navigate to the new URL.
-                            </span>
+
+                <div class="settings-section">
+                    <h3 class="settings-heading">Network</h3>
+                    <div class="form-group">
+                        <label for="serverPort">Server Port</label>
+                        <div class="port-input-row">
+                            <input type="number" id="serverPort" class="form-input mono" style="width: 110px;"
+                                placeholder="6453" min="1" max="65535">
+                            <span class="form-hint">Restart required after changing the port.</span>
                         </div>
                     </div>
                 </div>
-                <div class="settings-section"
-                    style="margin-top: var(--spacing-lg); padding-top: var(--spacing-md); border-top: 1px solid var(--border-color);">
-                    <h3 style="font-size: var(--font-size-base); color: var(--text-primary);">Update Manager</h3>
-                    <div id="updateStatusContainer" style="margin-top: 10px;">
-                        <div style="display: flex; align-items: center; justify-content: space-between;">
+
+                <div class="settings-section">
+                    <h3 class="settings-heading">Software Updates</h3>
+                    <div id="updateStatusContainer" class="update-card">
+                        <div class="update-row">
                             <div>
-                                <div id="updateStatusText" style="font-weight: 500; font-size: var(--font-size-sm);">
-                                    Checking for updates...</div>
-                                <div id="updateStatusSubtext"
-                                    style="font-size: var(--font-size-xs); color: var(--text-muted);">Current Version:
-                                    <span id="currentVersionDisplay">1.6.1</span>
+                                <div id="updateStatusText" class="update-status-title">Checking for updates...</div>
+                                <div id="updateStatusSubtext" class="update-status-sub">
+                                    Current version: v<span id="currentVersionDisplay">2.0</span>
                                 </div>
                             </div>
-                            <button class="btn btn-primary" id="checkForUpdatesBtn" onclick="checkForUpdates()">Check
-                                Now</button>
-                            <div style="display: flex; gap: 8px;">
-                                <button class="btn btn-secondary" id="reinstallUpdateBtn" onclick="performUpdate()"
-                                    style="display: none;" title="Reinstall current version">Reinstall</button>
-                                <button class="btn btn-success" id="performUpdateBtn" onclick="performUpdate()"
+                            <div class="update-actions">
+                                <button class="btn btn-secondary btn-sm" id="checkForUpdatesBtn"
+                                    onclick="checkForUpdates()">Check</button>
+                                <button class="btn btn-secondary btn-sm" id="reinstallUpdateBtn"
+                                    onclick="performUpdate()" style="display: none;"
+                                    title="Reinstall current release">Reinstall</button>
+                                <button class="btn btn-success btn-sm" id="performUpdateBtn" onclick="performUpdate()"
                                     style="display: none;">Update Now</button>
                             </div>
                         </div>
-                        <div id="updateReleaseNotes"
-                            style="display: none; margin-top: 10px; background: var(--bg-secondary); padding: 10px; border-radius: 4px; font-size: var(--font-size-xs); white-space: pre-wrap; max-height: 100px; overflow-y: auto;">
-                        </div>
+                        <div id="updateReleaseNotes" class="release-notes" style="display: none;"></div>
                     </div>
                 </div>
             </div>
@@ -634,30 +690,24 @@
 
     <!-- File Browser Modal -->
     <div id="fileBrowserModal" class="modal">
-        <div class="modal-content" style="max-width: 800px; height: 80vh; display: flex; flex-direction: column;">
+        <div class="modal-content modal-lg modal-fixed-height">
             <div class="modal-header">
-                <h2 class="modal-title">Select YAML File</h2>
-                <button class="modal-close" id="fileBrowserModalClose">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <h2 class="modal-title">Import YAML File</h2>
+                <button class="modal-close" id="fileBrowserModalClose" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
                 </button>
             </div>
-            <div class="modal-body"
-                style="flex: 1; display: flex; flex-direction: column; overflow: hidden; padding: 0;">
+            <div class="modal-body modal-body-flush">
                 <div class="file-browser-nav">
                     <div id="fileBrowserBreadcrumbs" class="breadcrumbs"></div>
                 </div>
-                <div id="fileBrowserList" class="file-list">
-                    <!-- Files populated here -->
-                </div>
+                <div id="fileBrowserList" class="file-list"></div>
             </div>
             <div class="modal-footer">
-                <div id="selectedFilePath"
-                    style="flex: 1; font-size: var(--font-size-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: var(--spacing-md);">
-                    No file selected
-                </div>
+                <div id="selectedFilePath" class="selected-file-label">No file selected</div>
                 <button class="btn btn-secondary" id="fileBrowserModalCancel">Cancel</button>
                 <button class="btn btn-primary" id="fileBrowserModalImport" disabled>Import Selected</button>
             </div>
@@ -666,22 +716,19 @@
 
     <!-- Backups Modal -->
     <div id="backupsModal" class="modal">
-        <div class="modal-content" style="max-width: 600px;">
+        <div class="modal-content modal-sm">
             <div class="modal-header">
                 <h2 class="modal-title">Configuration Backups</h2>
-                <button class="modal-close" id="backupsModalClose">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <button class="modal-close" id="backupsModalClose" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
                 </button>
             </div>
             <div class="modal-body">
-                <p style="font-size: var(--font-size-sm); color: var(--text-muted); margin-bottom: var(--spacing-md);">
-                    Automatic backups are created every time you save changes.
-                </p>
+                <p class="modal-subtitle">Automatic snapshots saved before each configuration overwrite.</p>
                 <div id="backupsList" class="backups-list">
-                    <!-- Backup items will be populated here -->
                     <div class="loading-state">Loading backups...</div>
                 </div>
             </div>
@@ -691,58 +738,41 @@
         </div>
     </div>
 
-    <!-- Toast Notifications -->
-    <div id="toastContainer" class="toast-container"></div>
-
     <!-- Raw File Editor Modal -->
     <div id="rawEditorModal" class="modal">
-        <div class="modal-content" style="max-width: 900px; height: 85vh; display: flex; flex-direction: column;">
+        <div class="modal-content modal-lg modal-fixed-height">
             <div class="modal-header">
-                <h2 class="modal-title">Raw Config Editor</h2>
-                <button class="modal-close" id="rawEditorModalClose">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <h2 class="modal-title">Raw YAML Editor</h2>
+                <button class="modal-close" id="rawEditorModalClose" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
                 </button>
             </div>
-            <div class="modal-body" style="flex: 1; padding: 0; display: flex; flex-direction: column;">
-                <textarea id="rawEditorContent"
-                    style="flex: 1; background: #0f172a; color: #f8f8f2; font-family: monospace; border: none; padding: 16px; resize: none; width: 100%; height: 100%; font-size: 14px; outline: none; line-height: 1.5;"
-                    spellcheck="false" placeholder="Loading..."></textarea>
+            <div class="modal-body modal-body-flush">
+                <textarea id="rawEditorContent" class="raw-editor-textarea" spellcheck="false"
+                    placeholder="Loading..."></textarea>
             </div>
             <div class="modal-footer">
-                <div style="flex: 1; text-align: left;">
-                    <span style="color: var(--text-muted); font-size: 12px; font-family: monospace;">Note: Syntax errors
-                        may crash the server.</span>
-                </div>
+                <span class="editor-footer-hint">YAML syntax is validated before saving. Tab inserts 2 spaces.</span>
                 <button class="btn btn-secondary" id="rawEditorCancel">Cancel</button>
                 <button class="btn btn-primary" id="rawEditorSave">Save Changes</button>
             </div>
         </div>
     </div>
 
-    <!-- Unsaved Changes Notification -->
-    <div class="unsaved-notification" id="unsavedNotification">
+    <!-- Toast Notifications -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <!-- Sleek Unsaved Changes Pill -->
+    <div class="unsaved-notification" id="unsavedNotification" role="status">
         <div class="unsaved-notification-content">
-            <div class="unsaved-notification-icon">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path
-                        d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                    <line x1="12" y1="9" x2="12" y2="13" />
-                    <line x1="12" y1="17" x2="12.01" y2="17" />
-                </svg>
-            </div>
-            <div class="unsaved-notification-text">
-                <div class="unsaved-notification-title">Unsaved Changes</div>
-                <div class="unsaved-notification-message">You have unsaved changes</div>
-            </div>
-            <button class="btn btn-primary btn-sm" onclick="saveConfig();" style="margin-left: auto;">
-                Save Now
-            </button>
+            <span class="unsaved-status-dot" aria-hidden="true"></span>
+            <span class="unsaved-notification-text">You have unsaved changes</span>
+            <button class="btn btn-primary btn-sm" onclick="saveConfig();">Save Now</button>
         </div>
     </div>
-
 
     <script src="preview-drag.js"></script>
     <script src="script.js"></script>

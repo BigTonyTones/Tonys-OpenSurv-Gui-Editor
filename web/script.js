@@ -9,17 +9,140 @@ const state = {
     resolution: { width: 1920, height: 1080 },
     currentScreenIndex: null,
     currentCameraIndex: null,
-    currentFilePath: '/etc/opensurv/monitor1.yml', // Default for display
+    currentFilePath: '/etc/opensurv/monitor1.yml',
     editMode: 'add', // 'add' or 'edit'
-    screenshots: {}, // url -> filename mapping
-    hasUnsavedChanges: false
+    screenshots: {}, // url -> filename (with cache-busting query string) mapping
+    hasUnsavedChanges: false,
+    cameraFilter: 'all' // 'all' | 'active' | 'disabled'
 };
 
-// ===== YAML Parser (Simple Implementation) =====
+const API_BASE = window.location.origin;
+
+// ===== Shared Utilities =====
+function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+window.escapeHtml = escapeHtml;
+
+// ===== YAML Parser (OpenSurv monitor1.yml) =====
 const YAMLParser = {
+    _stripInlineComment(raw) {
+        let inSingle = false;
+        let inDouble = false;
+        for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (ch === '\\' && inDouble) {
+                i++;
+                continue;
+            }
+            if (ch === "'" && !inDouble) {
+                inSingle = !inSingle;
+            } else if (ch === '"' && !inSingle) {
+                inDouble = !inDouble;
+            } else if (ch === '#' && !inSingle && !inDouble) {
+                // Inline comment only when preceded by start or whitespace
+                if (i === 0 || /\s/.test(raw[i - 1])) {
+                    return raw.slice(0, i).trim();
+                }
+            }
+        }
+        return raw.trim();
+    },
+
+    _unquote(raw) {
+        const cleaned = this._stripInlineComment(raw);
+        if (!cleaned) return '';
+        if (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2) {
+            return cleaned.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+        }
+        if (cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2) {
+            return cleaned.slice(1, -1).replace(/''/g, "'");
+        }
+        return cleaned;
+    },
+
+    _quoteYaml(value) {
+        const safe = String(value ?? '').replace(/[\r\n]+/g, ' ');
+        return `"${safe.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    },
+
+    _parseBool(raw) {
+        const cleaned = this._stripInlineComment(raw).toLowerCase();
+        return cleaned === 'true';
+    },
+
+    _parseInt(raw) {
+        const cleaned = this._stripInlineComment(raw);
+        const parsed = parseInt(cleaned, 10);
+        return Number.isFinite(parsed) ? parsed : null;
+    },
+
+    _parseCoords(raw) {
+        const match = raw.match(/\[([^\]]+)\]/);
+        if (!match) return null;
+        const nums = match[1].split(',').map(n => parseInt(n.trim(), 10));
+        if (nums.length === 4 && nums.every(n => Number.isFinite(n))) {
+            return nums;
+        }
+        return null;
+    },
+
+    _parseKeyValue(text) {
+        const idx = text.indexOf(':');
+        if (idx === -1) return null;
+        return [text.slice(0, idx).trim(), text.slice(idx + 1).trim()];
+    },
+
+    _applyStreamProperty(stream, key, rawValue) {
+        switch (key) {
+            case 'alternate_url': {
+                const altUrl = this._unquote(rawValue);
+                if (altUrl && !stream.alternate_urls.includes(altUrl)) {
+                    stream.alternate_urls.push(altUrl);
+                }
+                return true;
+            }
+            case 'disabled':
+                stream.disabled = this._parseBool(rawValue);
+                return true;
+            case 'imageurl':
+                stream.imageurl = this._parseBool(rawValue);
+                return true;
+            case 'showontop':
+                stream.showontop = this._parseBool(rawValue);
+                return true;
+            case 'enableaudio':
+                stream.enableaudio = this._parseBool(rawValue);
+                return true;
+            case 'probe_timeout':
+                stream.probe_timeout = this._parseInt(rawValue);
+                return true;
+            case 'timeout_waiting_for_init_stream':
+                stream.timeout_waiting_for_init_stream = this._parseInt(rawValue);
+                return true;
+            case 'freeform_advanced_mpv_options': {
+                const opts = this._unquote(rawValue);
+                if (opts) stream.freeform_advanced_mpv_options = opts;
+                return true;
+            }
+            case 'force_coordinates': {
+                const coords = this._parseCoords(rawValue);
+                if (coords) stream.force_coordinates = coords;
+                return true;
+            }
+            default:
+                return false;
+        }
+    },
+
     parse(yamlText) {
         try {
-            // This is a simplified YAML parser for the monitor1.yml structure
             const config = {
                 essentials: {
                     disable_autorotation: false,
@@ -27,146 +150,110 @@ const YAMLParser = {
                 }
             };
 
-            const lines = yamlText.split('\n');
+            const lines = String(yamlText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
             let currentScreen = null;
             let currentStream = null;
             let inEssentials = false;
             let inScreens = false;
-            let lastComment = null; // Track the last comment for camera names
+            let lastComment = null;
 
             for (let i = 0; i < lines.length; i++) {
-                const line = lines[i];
-                const trimmed = line.trim();
+                const trimmed = lines[i].trim();
 
-                // Skip empty lines
                 if (trimmed === '') continue;
 
-                // Stop parsing when we hit the documentation/tutorial section
-                if (trimmed.startsWith('#####') || trimmed.includes('What follows is documentation')) {
+                // Stop parsing when we hit the OpenSurv documentation/tutorial section
+                if (trimmed.includes('What follows is documentation')) {
                     break;
                 }
 
-                // SPECIAL HANDLING FOR DISABLED (COMMENTED) STREAMS
-                // Only look for these if we are inside a screen definition to avoid parsing tutorial text
-                if (currentScreen && trimmed.startsWith('#')) {
-                    const content = trimmed.substring(1).trim();
-                    let handledAsDisabled = false;
-
-                    // Case 1: Commented out URL (Start of disabled stream)
-                    if (currentScreen && content.startsWith('- url:')) {
-                        const urlMatch = content.match(/- url:\s*"([^"]+)"/);
-                        if (urlMatch) {
-                            const url = urlMatch[1];
-                            // Ignore placeholder/tutorial URLs
-                            if (url.includes('://@') || url.includes(':suffix')) {
-                                lastComment = null;
-                                handledAsDisabled = true; // Mark as handled so we don't process it as a comment either
-                                continue;
-                            }
-
-                            currentStream = {
-
-                                name: lastComment || null, // Use pending comment as name
-                                url: urlMatch[1],
-                                alternate_urls: [],
-                                imageurl: null,
-                                showontop: null,
-                                enableaudio: null,
-                                probe_timeout: null,
-                                timeout_waiting_for_init_stream: null,
-                                freeform_advanced_mpv_options: null,
-                                force_coordinates: null,
-                                disabled: true
-                            };
-                            currentScreen.streams.push(currentStream);
-                            lastComment = null;
-                            handledAsDisabled = true;
-                        }
+                // Skip visual divider banner comments (###)
+                if (trimmed.startsWith('#') && trimmed.includes('###')) {
+                    if (currentScreen && trimmed.startsWith('#####')) {
+                        break;
                     }
-                    // Case 2: Property of disabled stream OR alternate URLs for any stream
-                    else if (currentStream && (currentStream.disabled || content.startsWith('alternate_url:'))) {
-                        if (content.startsWith('alternate_url:')) {
-                            const urlMatch = content.match(/alternate_url:\s*"([^"]+)"/);
-                            if (urlMatch) {
-                                currentStream.alternate_urls.push(urlMatch[1]);
-                            }
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('imageurl:')) {
-                            const value = content.split(':')[1].trim();
-                            currentStream.imageurl = value === 'true' || value === 'True';
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('showontop:')) {
-                            const value = content.split(':')[1].trim();
-                            currentStream.showontop = value === 'True' || value === 'true';
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('enableaudio:')) {
-                            const value = content.split(':')[1].trim();
-                            currentStream.enableaudio = value === 'True' || value === 'true';
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('probe_timeout:')) {
-                            currentStream.probe_timeout = parseInt(content.split(':')[1].trim());
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('timeout_waiting_for_init_stream:')) {
-                            currentStream.timeout_waiting_for_init_stream = parseInt(content.split(':')[1].trim());
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('freeform_advanced_mpv_options:')) {
-                            const value = content.match(/"([^"]+)"/);
-                            if (value) currentStream.freeform_advanced_mpv_options = value[1];
-                            handledAsDisabled = true;
-                        } else if (content.startsWith('force_coordinates:')) {
-                            const coordsMatch = content.match(/\[([\d,\s]+)\]/);
-                            if (coordsMatch) {
-                                currentStream.force_coordinates = coordsMatch[1].split(',').map(n => parseInt(n.trim()));
-                            }
-                            handledAsDisabled = true;
-                        }
-                    }
-
-                    if (handledAsDisabled) continue;
+                    continue;
                 }
 
-                // Capture comments that might be camera names or resolution info
-                if (trimmed.startsWith('#') && !trimmed.includes('###')) {
-                    const commentText = trimmed.substring(1).trim();
+                // Special handling for disabled (commented) streams & commented alternate URLs
+                if (currentScreen && trimmed.startsWith('#')) {
+                    // Strip one or more leading '#' to recover from legacy double-commented lines
+                    const content = trimmed.replace(/^#+\s*/, '');
+                    let handledAsStreamData = false;
 
-                    // Look for resolution info: # Resolution: 1920x1080
-                    const resMatch = commentText.match(/Resolution:\s*(\d+)x(\d+)/i);
+                    // Case 1: Commented-out stream start
+                    if (content.startsWith('- url:')) {
+                        const url = this._unquote(content.slice(6));
+                        if (url) {
+                            // Ignore placeholder/tutorial URLs
+                            if (url.includes('://@') || url.includes(':suffix') || url.includes('<user>') || url.includes('<ip')) {
+                                lastComment = null;
+                                handledAsStreamData = true;
+                            } else {
+                                currentStream = {
+                                    name: lastComment || null,
+                                    url: url,
+                                    alternate_urls: [],
+                                    imageurl: null,
+                                    showontop: null,
+                                    enableaudio: null,
+                                    probe_timeout: null,
+                                    timeout_waiting_for_init_stream: null,
+                                    freeform_advanced_mpv_options: null,
+                                    force_coordinates: null,
+                                    disabled: true
+                                };
+                                currentScreen.streams.push(currentStream);
+                                lastComment = null;
+                                handledAsStreamData = true;
+                            }
+                        }
+                    } else if (currentStream) {
+                        const kv = this._parseKeyValue(content);
+                        if (kv) {
+                            const [key, rawValue] = kv;
+                            if (key === 'alternate_url' || currentStream.disabled) {
+                                handledAsStreamData = this._applyStreamProperty(currentStream, key, rawValue);
+                            }
+                        }
+                    }
+
+                    if (handledAsStreamData) continue;
+                }
+
+                // Capture comments for resolution metadata or camera names
+                if (trimmed.startsWith('#')) {
+                    const commentText = trimmed.substring(1).trim();
+                    const resMatch = commentText.match(/^Resolution:\s*(\d+)x(\d+)/i);
                     if (resMatch) {
                         state.resolution = {
-                            width: parseInt(resMatch[1]),
-                            height: parseInt(resMatch[2])
+                            width: parseInt(resMatch[1], 10),
+                            height: parseInt(resMatch[2], 10)
                         };
-                    } else if (currentScreen) {
-                        // Extract the comment text (remove the # and trim) for camera names
+                    } else if (currentScreen && commentText) {
                         lastComment = commentText;
                     }
                     continue;
                 }
 
-                // Skip documentation comments
-                if (trimmed.startsWith('#')) continue;
-
-                // Check for essentials section
                 if (trimmed === 'essentials:') {
                     inEssentials = true;
                     continue;
                 }
 
-                // Check for disable_autorotation
                 if (inEssentials && trimmed.startsWith('disable_autorotation:')) {
-                    const value = trimmed.split(':')[1].trim();
-                    config.essentials.disable_autorotation = value === 'True' || value === 'true';
+                    const kv = this._parseKeyValue(trimmed);
+                    if (kv) config.essentials.disable_autorotation = this._parseBool(kv[1]);
                     continue;
                 }
 
-                // Check for screens section
                 if (trimmed === 'screens:') {
                     inScreens = true;
                     continue;
                 }
 
-                // New screen
-                if (inScreens && trimmed === '- streams:') {
+                // New screen ("- streams:" or "- streams: []")
+                if (inScreens && /^-\s*streams:\s*(\[\])?$/.test(trimmed)) {
                     currentScreen = {
                         streams: [],
                         duration: null,
@@ -175,17 +262,18 @@ const YAMLParser = {
                         disable_probing_for_all_streams: null
                     };
                     config.essentials.screens.push(currentScreen);
-                    lastComment = null; // Reset comment for new screen
+                    currentStream = null;
+                    lastComment = null;
                     continue;
                 }
 
-                // New stream (Active)
+                // Active stream start
                 if (currentScreen && trimmed.startsWith('- url:')) {
-                    const urlMatch = trimmed.match(/- url:\s*"([^"]+)"/);
-                    if (urlMatch) {
+                    const url = this._unquote(trimmed.slice(6));
+                    if (url) {
                         currentStream = {
-                            name: lastComment || null, // Use the last comment as the camera name
-                            url: urlMatch[1],
+                            name: lastComment || null,
+                            url: url,
                             alternate_urls: [],
                             imageurl: null,
                             showontop: null,
@@ -197,57 +285,33 @@ const YAMLParser = {
                             disabled: false
                         };
                         currentScreen.streams.push(currentStream);
-                        lastComment = null; // Reset after using
+                        lastComment = null;
                     }
                     continue;
                 }
 
-                // Stream properties
-                if (currentStream) {
-                    if (trimmed.startsWith('alternate_url:')) {
-                        const urlMatch = trimmed.match(/alternate_url:\s*"([^"]+)"/);
-                        if (urlMatch) {
-                            currentStream.alternate_urls.push(urlMatch[1]);
-                        }
-                    } else if (trimmed.startsWith('disabled:')) {
-                        const value = trimmed.split(':')[1].trim();
-                        currentStream.disabled = value === 'True' || value === 'true';
-                    } else if (trimmed.startsWith('imageurl:')) {
-                        const value = trimmed.split(':')[1].trim();
-                        currentStream.imageurl = value === 'true' || value === 'True';
-                    } else if (trimmed.startsWith('showontop:')) {
-                        const value = trimmed.split(':')[1].trim();
-                        currentStream.showontop = value === 'True' || value === 'true';
-                    } else if (trimmed.startsWith('enableaudio:')) {
-                        const value = trimmed.split(':')[1].trim();
-                        currentStream.enableaudio = value === 'True' || value === 'true';
-                    } else if (trimmed.startsWith('probe_timeout:')) {
-                        currentStream.probe_timeout = parseInt(trimmed.split(':')[1].trim());
-                    } else if (trimmed.startsWith('timeout_waiting_for_init_stream:')) {
-                        currentStream.timeout_waiting_for_init_stream = parseInt(trimmed.split(':')[1].trim());
-                    } else if (trimmed.startsWith('freeform_advanced_mpv_options:')) {
-                        const value = trimmed.match(/"([^"]+)"/);
-                        if (value) currentStream.freeform_advanced_mpv_options = value[1];
-                    } else if (trimmed.startsWith('force_coordinates:')) {
-                        const coordsMatch = trimmed.match(/\[([\d,\s]+)\]/);
-                        if (coordsMatch) {
-                            currentStream.force_coordinates = coordsMatch[1].split(',').map(n => parseInt(n.trim()));
-                        }
-                    }
+                // Key-value properties for stream or screen
+                const kv = this._parseKeyValue(trimmed);
+                if (!kv) continue;
+                const [key, rawValue] = kv;
+
+                if (currentStream && this._applyStreamProperty(currentStream, key, rawValue)) {
+                    continue;
                 }
 
-                // Screen properties
-                if (currentScreen && !trimmed.startsWith('- url:')) {
-                    if (trimmed.startsWith('duration:')) {
-                        currentScreen.duration = parseInt(trimmed.split(':')[1].trim());
-                    } else if (trimmed.startsWith('nr_of_columns:')) {
-                        currentScreen.nr_of_columns = parseInt(trimmed.split(':')[1].trim());
-                    } else if (trimmed.startsWith('rotate90:')) {
-                        const value = trimmed.split(':')[1].trim();
-                        currentScreen.rotate90 = value === 'True' || value === 'true';
-                    } else if (trimmed.startsWith('disable_probing_for_all_streams:')) {
-                        const value = trimmed.split(':')[1].trim();
-                        currentScreen.disable_probing_for_all_streams = value === 'True' || value === 'true';
+                if (currentScreen) {
+                    if (key === 'duration') {
+                        currentScreen.duration = this._parseInt(rawValue);
+                        currentStream = null;
+                    } else if (key === 'nr_of_columns') {
+                        currentScreen.nr_of_columns = this._parseInt(rawValue);
+                        currentStream = null;
+                    } else if (key === 'rotate90') {
+                        currentScreen.rotate90 = this._parseBool(rawValue);
+                        currentStream = null;
+                    } else if (key === 'disable_probing_for_all_streams') {
+                        currentScreen.disable_probing_for_all_streams = this._parseBool(rawValue);
+                        currentStream = null;
                     }
                 }
             }
@@ -266,22 +330,26 @@ const YAMLParser = {
         yaml += `  disable_autorotation: ${config.essentials.disable_autorotation ? 'True' : 'False'}\n\n`;
         yaml += '  screens:\n';
 
-        config.essentials.screens.forEach((screen, screenIndex) => {
-            yaml += '    - streams:\n';
+        config.essentials.screens.forEach((screen) => {
+            const hasActiveStreams = screen.streams.some(s => !s.disabled);
+            yaml += hasActiveStreams ? '    - streams:\n' : '    - streams: []\n';
 
-            screen.streams.forEach((stream, streamIndex) => {
-                // Add camera name as comment if it exists
+            screen.streams.forEach((stream) => {
                 if (stream.name) {
-                    yaml += `#${stream.name}\n`;
+                    const cleanName = String(stream.name).replace(/[\r\n]+/g, ' ').trim();
+                    if (cleanName) {
+                        yaml += `#${cleanName}\n`;
+                    }
                 }
 
-                // Build the stream block
                 let sb = '';
-                sb += `        - url: "${stream.url}"\n`;
+                sb += `        - url: ${this._quoteYaml(stream.url)}\n`;
 
                 if (stream.alternate_urls && stream.alternate_urls.length > 0) {
                     stream.alternate_urls.forEach(altUrl => {
-                        sb += `#         alternate_url: "${altUrl}"\n`;
+                        if (altUrl && altUrl.trim()) {
+                            sb += `#         alternate_url: ${this._quoteYaml(altUrl.trim())}\n`;
+                        }
                     });
                 }
 
@@ -310,13 +378,13 @@ const YAMLParser = {
                 }
 
                 if (stream.freeform_advanced_mpv_options) {
-                    sb += `          freeform_advanced_mpv_options: "${stream.freeform_advanced_mpv_options}"\n`;
+                    sb += `          freeform_advanced_mpv_options: ${this._quoteYaml(stream.freeform_advanced_mpv_options)}\n`;
                 }
 
-                // If disabled, comment out every line in the block
+                // Comment out non-comment lines when disabled (avoid double-commenting alternate_url lines)
                 if (stream.disabled) {
                     sb = sb.split('\n').map(line => {
-                        if (line.trim().length === 0) return line;
+                        if (line.trim().length === 0 || line.trimStart().startsWith('#')) return line;
                         return '#' + line;
                     }).join('\n');
                 }
@@ -324,7 +392,6 @@ const YAMLParser = {
                 yaml += sb;
             });
 
-            // Screen-level properties
             if (screen.duration) {
                 yaml += `      duration: ${screen.duration}\n`;
             }
@@ -348,6 +415,8 @@ const YAMLParser = {
 // ===== Toast Notifications =====
 function showToast(title, message, type = 'info') {
     const container = document.getElementById('toastContainer');
+    if (!container) return;
+
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
 
@@ -355,14 +424,14 @@ function showToast(title, message, type = 'info') {
         success: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>',
         error: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>',
         warning: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
-        info: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#667eea" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
+        info: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
     };
 
     toast.innerHTML = `
-        <div class="toast-icon">${icons[type]}</div>
+        <div class="toast-icon">${icons[type] || icons.info}</div>
         <div class="toast-content">
-            <div class="toast-title">${title}</div>
-            <div class="toast-message">${message}</div>
+            <div class="toast-title">${escapeHtml(title)}</div>
+            <div class="toast-message">${escapeHtml(message)}</div>
         </div>
     `;
 
@@ -371,7 +440,7 @@ function showToast(title, message, type = 'info') {
     setTimeout(() => {
         toast.style.animation = 'slideInRight 0.3s reverse';
         setTimeout(() => toast.remove(), 300);
-    }, 3000);
+    }, 3500);
 }
 
 // ===== Change Tracking =====
@@ -387,6 +456,8 @@ function promptToSave() {
     if (notification) {
         notification.classList.add('show');
     }
+    const saveBtn = document.getElementById('saveBtn');
+    if (saveBtn) saveBtn.classList.add('has-unsaved');
 }
 
 function clearChangedFlag() {
@@ -395,16 +466,20 @@ function clearChangedFlag() {
     if (notification) {
         notification.classList.remove('show');
     }
+    const saveBtn = document.getElementById('saveBtn');
+    if (saveBtn) saveBtn.classList.remove('has-unsaved');
 }
 
-
-// ===== Clipboard Utility =====
 // ===== Clipboard Utility =====
 async function copyToClipboard(text, btnElement) {
-    // Helper to show success feedback
     const showSuccess = () => {
-        const originalText = btnElement.innerHTML;
-        const originalClass = btnElement.className;
+        if (!btnElement) return;
+        if (btnElement._copyTimer) {
+            clearTimeout(btnElement._copyTimer);
+        } else {
+            btnElement._originalHtml = btnElement.innerHTML;
+            btnElement._originalClass = btnElement.className;
+        }
 
         btnElement.classList.add('copied');
         btnElement.innerHTML = `
@@ -414,28 +489,25 @@ async function copyToClipboard(text, btnElement) {
             Copied
         `;
 
-        setTimeout(() => {
-            btnElement.className = originalClass;
-            btnElement.innerHTML = originalText;
+        btnElement._copyTimer = setTimeout(() => {
+            btnElement.className = btnElement._originalClass;
+            btnElement.innerHTML = btnElement._originalHtml;
+            delete btnElement._copyTimer;
         }, 2000);
     };
 
     try {
-        // Try modern API first
         if (navigator.clipboard && window.isSecureContext) {
             await navigator.clipboard.writeText(text);
             showSuccess();
             return;
         }
 
-        // Fallback for non-secure contexts (useful for local IP access)
-        const textArea = document.createElement("textarea");
+        const textArea = document.createElement('textarea');
         textArea.value = text;
-
-        // Ensure it's not visible but part of DOM
-        textArea.style.position = "fixed";
-        textArea.style.left = "-9999px";
-        textArea.style.top = "0";
+        textArea.style.position = 'fixed';
+        textArea.style.left = '-9999px';
+        textArea.style.top = '0';
         document.body.appendChild(textArea);
 
         textArea.focus();
@@ -449,9 +521,8 @@ async function copyToClipboard(text, btnElement) {
         } else {
             throw new Error('execCommand fallback failed');
         }
-
     } catch (err) {
-        console.error('Failed to copy text: ', err);
+        console.error('Failed to copy text:', err);
         showToast('Error', 'Failed to copy to clipboard: ' + err.message, 'error');
     }
 }
@@ -459,144 +530,203 @@ async function copyToClipboard(text, btnElement) {
 // ===== UI Rendering =====
 function renderScreensList() {
     const screensList = document.getElementById('screensList');
+    if (!screensList) return;
     screensList.innerHTML = '';
 
+    const fragment = document.createDocumentFragment();
     state.config.essentials.screens.forEach((screen, index) => {
-        const screenTab = document.createElement('div');
+        const screenTab = document.createElement('button');
+        screenTab.type = 'button';
         screenTab.className = `screen-tab ${state.currentScreenIndex === index ? 'active' : ''}`;
-        screenTab.textContent = `Screen ${index + 1}`;
         screenTab.title = `${screen.streams.length} camera(s)`;
+        screenTab.innerHTML = `Screen ${index + 1} <span class="screen-tab-count">(${screen.streams.length})</span>`;
 
         screenTab.addEventListener('click', () => selectScreen(index));
-        screensList.appendChild(screenTab);
+        fragment.appendChild(screenTab);
     });
+    screensList.appendChild(fragment);
 }
 
 function renderCamerasList() {
     const camerasList = document.getElementById('camerasList');
+    if (!camerasList) return;
     camerasList.innerHTML = '';
 
     if (state.currentScreenIndex === null) return;
 
     const screen = state.config.essentials.screens[state.currentScreenIndex];
+    if (!screen) return;
 
-    if (screen.streams.length === 0) {
+    // Update filter counts
+    const totalCount = screen.streams.length;
+    const disabledCount = screen.streams.filter(s => s.disabled).length;
+    const activeCount = totalCount - disabledCount;
+    const countAllEl = document.getElementById('countAll');
+    const countActiveEl = document.getElementById('countActive');
+    const countDisabledEl = document.getElementById('countDisabled');
+    if (countAllEl) countAllEl.textContent = totalCount;
+    if (countActiveEl) countActiveEl.textContent = activeCount;
+    if (countDisabledEl) countDisabledEl.textContent = disabledCount;
+
+    if (totalCount === 0) {
         camerasList.innerHTML = `
-            <div style="text-align: center; padding: 3rem; color: var(--text-muted);">
-                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin: 0 auto 1rem;">
+            <div class="empty-cameras-state">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                     <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
                     <circle cx="12" cy="13" r="4"/>
                 </svg>
-                <p>No cameras added yet. Click "Add Camera" to get started.</p>
+                <p>No cameras configured on this screen yet. Click <strong>Add Camera</strong> to add a stream.</p>
             </div>
         `;
         return;
     }
 
-    screen.streams.forEach((stream, index) => {
+    const filteredEntries = screen.streams
+        .map((stream, index) => ({ stream, index }))
+        .filter(({ stream }) => {
+            if (state.cameraFilter === 'active') return !stream.disabled;
+            if (state.cameraFilter === 'disabled') return Boolean(stream.disabled);
+            return true;
+        });
+
+    if (filteredEntries.length === 0) {
+        camerasList.innerHTML = `
+            <div class="empty-cameras-state">
+                <p>No ${escapeHtml(state.cameraFilter)} cameras on this screen.</p>
+            </div>
+        `;
+        return;
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    filteredEntries.forEach(({ stream, index }) => {
         try {
-            const card = document.createElement('div');
+            const card = document.createElement('article');
             card.className = `camera-card ${stream.disabled ? 'disabled' : ''}`;
 
             const badges = [];
-            if (stream.imageurl) badges.push('<span class="camera-badge active">Image URL</span>');
-            if (stream.showontop) badges.push('<span class="camera-badge active">Show on Top</span>');
-            if (stream.enableaudio) badges.push('<span class="camera-badge active">Audio</span>');
+            if (stream.imageurl) badges.push('<span class="camera-badge accent">Image</span>');
 
-            if (stream.force_coordinates) {
-                let coordsText = '(Invalid Coords)';
-                if (Array.isArray(stream.force_coordinates)) {
-                    coordsText = `[${stream.force_coordinates.join(', ')}]`;
-                } else {
-                    console.warn(`Camera ${index} has invalid force_coordinates format:`, stream.force_coordinates);
-                }
-                badges.push(`<span class="camera-badge">Custom Position ${coordsText}</span>`);
+            let sizeLabel = 'Auto Grid';
+            if (Array.isArray(stream.force_coordinates) && stream.force_coordinates.length === 4) {
+                const [x1, y1, x2, y2] = stream.force_coordinates;
+                sizeLabel = `${x2 - x1}×${y2 - y1}`;
+                badges.push(`<span class="camera-badge mono">[${x1}, ${y1}, ${x2}, ${y2}]</span>`);
             }
 
-            if (stream.probe_timeout) badges.push(`<span class="camera-badge">Timeout: ${stream.probe_timeout}s</span>`);
-            if (stream.disabled) badges.push('<span class="camera-badge danger">Disabled</span>');
+            if (stream.probe_timeout) badges.push(`<span class="camera-badge mono">${escapeHtml(stream.probe_timeout)}s timeout</span>`);
+            if (stream.alternate_urls && stream.alternate_urls.length > 0) {
+                badges.push(`<span class="camera-badge">${stream.alternate_urls.length} Alt URL${stream.alternate_urls.length > 1 ? 's' : ''}</span>`);
+            }
 
-            // Use camera name if available, otherwise show URL
-            const displayName = stream.name || 'Camera ' + (index + 1);
-            const urlToDisplay = stream.name ? stream.url : (stream.url || 'No URL');
+            const displayName = stream.name || `Camera ${index + 1}`;
+            const urlToDisplay = stream.url || 'No URL';
             const screenshot = state.screenshots && state.screenshots[stream.url] ? state.screenshots[stream.url] : null;
 
+            const safeDisplayName = escapeHtml(displayName);
+            const safeUrl = escapeHtml(urlToDisplay);
+
+            const mediaHtml = screenshot
+                ? `<img src="/screenshots/${encodeURI(screenshot)}" class="camera-preview" alt="${safeDisplayName}" loading="lazy">`
+                : `<div class="camera-media-placeholder">
+                       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                           <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                           <circle cx="12" cy="13" r="4"/>
+                       </svg>
+                       <span>No preview</span>
+                   </div>`;
+
             card.innerHTML = `
-                ${screenshot ? `<img src="/screenshots/${screenshot}" class="camera-preview" alt="${displayName}">` : ''}
-                <div class="camera-header">
-                    <div class="camera-name" style="margin: 0; font-size: 1.1rem;">${displayName}</div>
-                    <div class="camera-actions">
-                        <label class="toggle-label compact-toggle" style="margin: 0 8px 0 0;" title="Enable/Disable Camera">
+                <div class="camera-media">
+                    ${mediaHtml}
+                    <div class="camera-media-overlay">
+                        <div class="media-pill-group">
+                            <span class="media-pill">
+                                <span class="status-dot ${stream.disabled ? 'off' : ''}"></span>
+                                ${stream.disabled ? 'Disabled' : 'Active'}
+                            </span>
+                            ${stream.showontop ? '<span class="media-pill pip">PiP</span>' : ''}
+                            ${stream.enableaudio ? '<span class="media-pill">Audio</span>' : ''}
+                        </div>
+                        <span class="media-pill mono">${escapeHtml(sizeLabel)}</span>
+                    </div>
+                </div>
+                <div class="camera-body">
+                    <div class="camera-header">
+                        <div class="camera-name" title="${safeDisplayName}">${safeDisplayName}</div>
+                        <label class="toggle-label compact-toggle" title="${stream.disabled ? 'Enable camera' : 'Disable camera'}">
                             <input type="checkbox" class="toggle-input camera-enable-toggle" data-index="${index}" ${!stream.disabled ? 'checked' : ''}>
-                            <span class="toggle-slider compact-slider" style="width: 32px; height: 18px;"></span>
+                            <span class="toggle-slider compact-slider"></span>
                         </label>
-                        <button class="camera-action-btn play" data-index="${index}" title="Play in VLC">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polygon points="5 3 19 12 5 21 5 3"/>
-                            </svg>
-                        </button>
-                        <button class="camera-action-btn edit" data-index="${index}" title="Edit">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                            </svg>
-                        </button>
-                        <button class="camera-action-btn delete" data-index="${index}" title="Delete">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="3 6 5 6 21 6"/>
-                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2-2v2"/>
-                            </svg>
-                        </button>
                     </div>
-                </div>
-                <div class="url-badge-container">
-                    <div class="url-badge">
-                        <span class="url-text" title="${urlToDisplay}">${urlToDisplay}</span>
-                        <button class="copy-url-btn" onclick="copyToClipboard('${urlToDisplay}', this)">
-                            <span>Copy</span>
-                        </button>
+                    <div class="url-row camera-body-dim">
+                        <span class="url-text" title="${safeUrl}">${safeUrl}</span>
+                        <button type="button" class="copy-url-btn" title="Copy stream URL">Copy</button>
                     </div>
-                </div>
-                <div class="camera-details">
-                    ${badges.join('')}
+                    <div class="camera-footer">
+                        <div class="camera-details camera-body-dim">${badges.join('')}</div>
+                        <div class="camera-actions">
+                            <button type="button" class="camera-action-btn play" data-index="${index}" title="Play in VLC">
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polygon points="5 3 19 12 5 21 5 3"/>
+                                </svg>
+                            </button>
+                            <button type="button" class="camera-action-btn edit" data-index="${index}" title="Edit camera">
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                                </svg>
+                            </button>
+                            <button type="button" class="camera-action-btn delete" data-index="${index}" title="Delete camera">
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polyline points="3 6 5 6 21 6"/>
+                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
                 </div>
             `;
 
-            camerasList.appendChild(card);
+            const copyBtn = card.querySelector('.copy-url-btn');
+            if (copyBtn) {
+                copyBtn.addEventListener('click', () => copyToClipboard(stream.url || '', copyBtn));
+            }
+            const playBtn = card.querySelector('.camera-action-btn.play');
+            if (playBtn) {
+                playBtn.addEventListener('click', () => playInVLC(index));
+            }
+            const editBtn = card.querySelector('.camera-action-btn.edit');
+            if (editBtn) {
+                editBtn.addEventListener('click', () => editCamera(index));
+            }
+            const deleteBtn = card.querySelector('.camera-action-btn.delete');
+            if (deleteBtn) {
+                deleteBtn.addEventListener('click', () => deleteCamera(index));
+            }
+            const enableToggle = card.querySelector('.camera-enable-toggle');
+            if (enableToggle) {
+                enableToggle.addEventListener('change', (e) => {
+                    stream.disabled = !e.target.checked;
+                    markAsChanged();
+                    renderCamerasList();
+                    showToast('Camera Updated', `${stream.name || `Camera ${index + 1}`} ${e.target.checked ? 'enabled' : 'disabled'}`, 'success');
+                });
+            }
+
+            fragment.appendChild(card);
         } catch (err) {
             console.error('Error rendering camera card:', err);
             const errorCard = document.createElement('div');
             errorCard.className = 'camera-card';
-            errorCard.style.border = '1px solid var(--danger-color)';
+            errorCard.style.borderColor = 'var(--danger-color)';
             errorCard.innerHTML = `<div style="padding: 1rem; color: var(--danger-color);">Error rendering camera ${index + 1}</div>`;
-            camerasList.appendChild(errorCard);
+            fragment.appendChild(errorCard);
         }
     });
 
-    // Add event listeners for play, edit and delete buttons
-    document.querySelectorAll('.camera-action-btn.play').forEach(btn => {
-        btn.addEventListener('click', () => playInVLC(parseInt(btn.dataset.index)));
-    });
-
-    document.querySelectorAll('.camera-action-btn.edit').forEach(btn => {
-        btn.addEventListener('click', () => editCamera(parseInt(btn.dataset.index)));
-    });
-
-    document.querySelectorAll('.camera-action-btn.delete').forEach(btn => {
-        btn.addEventListener('click', () => deleteCamera(parseInt(btn.dataset.index)));
-    });
-
-    // Add event listener for enable/disable toggles
-    document.querySelectorAll('.camera-enable-toggle').forEach(toggle => {
-        toggle.addEventListener('change', (e) => {
-            const index = parseInt(toggle.dataset.index);
-            const screen = state.config.essentials.screens[state.currentScreenIndex];
-            screen.streams[index].disabled = !e.target.checked;
-            markAsChanged();
-            renderCamerasList();
-            showToast('Camera Updated', `Camera ${screen.streams[index].name || index + 1} ${e.target.checked ? 'enabled' : 'disabled'}`, 'success');
-        });
-    });
+    camerasList.appendChild(fragment);
 }
 
 function selectScreen(index) {
@@ -611,7 +741,7 @@ function renderScreenEditor() {
     const welcomeScreen = document.getElementById('welcomeScreen');
     const screenEditor = document.getElementById('screenEditor');
 
-    if (state.currentScreenIndex === null) {
+    if (state.currentScreenIndex === null || !state.config.essentials.screens[state.currentScreenIndex]) {
         welcomeScreen.style.display = 'flex';
         screenEditor.style.display = 'none';
         return;
@@ -622,15 +752,11 @@ function renderScreenEditor() {
 
     const screen = state.config.essentials.screens[state.currentScreenIndex];
 
-    // document.getElementById('screenTitle').textContent = `Screen ${state.currentScreenIndex + 1}`;
     document.getElementById('currentFilePath').textContent = state.currentFilePath;
-    // document.getElementById('screenSubtitle').textContent = `Configure streams and settings for this screen`;
-
-    // Populate screen settings
     document.getElementById('screenDuration').value = screen.duration || '';
     document.getElementById('screenColumns').value = screen.nr_of_columns || '';
-    document.getElementById('screenRotate90').checked = screen.rotate90 || false;
-    document.getElementById('screenDisableProbing').checked = screen.disable_probing_for_all_streams || false;
+    document.getElementById('screenRotate90').checked = Boolean(screen.rotate90);
+    document.getElementById('screenDisableProbing').checked = Boolean(screen.disable_probing_for_all_streams);
 }
 
 // ===== Screen Management =====
@@ -675,21 +801,28 @@ function deleteScreen() {
     }
 }
 
-function updateScreenSettings() {
+function updateScreenSettings(triggerChanged = false) {
     if (state.currentScreenIndex === null) return;
 
     const screen = state.config.essentials.screens[state.currentScreenIndex];
+    if (!screen) return;
 
-    const duration = parseInt(document.getElementById('screenDuration').value);
-    const columns = parseInt(document.getElementById('screenColumns').value);
+    const duration = parseInt(document.getElementById('screenDuration').value, 10);
+    const columns = parseInt(document.getElementById('screenColumns').value, 10);
 
-    screen.duration = duration || null;
-    screen.nr_of_columns = columns || null;
+    screen.duration = Number.isFinite(duration) && duration > 0 ? duration : null;
+    screen.nr_of_columns = Number.isFinite(columns) && columns > 0 ? columns : null;
     screen.rotate90 = document.getElementById('screenRotate90').checked || null;
     screen.disable_probing_for_all_streams = document.getElementById('screenDisableProbing').checked || null;
+
+    if (triggerChanged) {
+        markAsChanged();
+    }
 }
 
 // ===== Camera Management =====
+let currentAlternateUrls = [];
+
 function openCameraModal(mode = 'add', cameraIndex = null) {
     state.editMode = mode;
     state.currentCameraIndex = cameraIndex;
@@ -700,7 +833,7 @@ function openCameraModal(mode = 'add', cameraIndex = null) {
     modalTitle.textContent = mode === 'add' ? 'Add Camera' : 'Edit Camera';
 
     // Reset form
-    currentAlternateUrls = []; // Reset alternate URLs array
+    currentAlternateUrls = [];
     document.getElementById('cameraName').value = '';
     document.getElementById('cameraUrl').value = '';
     document.getElementById('alternateUrlsList').innerHTML = '';
@@ -719,7 +852,6 @@ function openCameraModal(mode = 'add', cameraIndex = null) {
     document.getElementById('coordsSection').style.display = 'none';
     document.getElementById('cameraEnabled').checked = true;
 
-    // If editing, populate form
     if (mode === 'edit' && cameraIndex !== null) {
         const screen = state.config.essentials.screens[state.currentScreenIndex];
         const camera = screen.streams[cameraIndex];
@@ -727,20 +859,16 @@ function openCameraModal(mode = 'add', cameraIndex = null) {
         document.getElementById('cameraName').value = camera.name || '';
         document.getElementById('cameraUrl').value = camera.url || '';
 
-        // Load alternate URLs into global array
         currentAlternateUrls = camera.alternate_urls ? [...camera.alternate_urls] : [];
 
-        // Show alternate URLs section if they exist
         if (currentAlternateUrls.length > 0) {
             renderAlternateUrlsList();
             document.getElementById('alternateUrlSection').style.display = 'block';
-        } else {
-            document.getElementById('alternateUrlSection').style.display = 'none';
         }
 
-        document.getElementById('cameraImageUrl').checked = camera.imageurl || false;
-        document.getElementById('cameraShowOnTop').checked = camera.showontop || false;
-        document.getElementById('cameraEnableAudio').checked = camera.enableaudio || false;
+        document.getElementById('cameraImageUrl').checked = Boolean(camera.imageurl);
+        document.getElementById('cameraShowOnTop').checked = Boolean(camera.showontop);
+        document.getElementById('cameraEnableAudio').checked = Boolean(camera.enableaudio);
         document.getElementById('cameraProbeTimeout').value = camera.probe_timeout || '';
         document.getElementById('cameraInitTimeout').value = camera.timeout_waiting_for_init_stream || '';
         document.getElementById('cameraMpvOptions').value = camera.freeform_advanced_mpv_options || '';
@@ -754,7 +882,7 @@ function openCameraModal(mode = 'add', cameraIndex = null) {
             document.getElementById('coordY2').value = camera.force_coordinates[3];
         }
 
-        document.getElementById('cameraEnabled').checked = camera.disabled === true ? false : true;
+        document.getElementById('cameraEnabled').checked = camera.disabled !== true;
     }
 
     modal.classList.add('active');
@@ -772,32 +900,41 @@ function saveCamera() {
         return;
     }
 
+    let forceCoordinates = null;
+    if (document.getElementById('cameraForceCoords').checked) {
+        const x1 = parseInt(document.getElementById('coordX1').value, 10);
+        const y1 = parseInt(document.getElementById('coordY1').value, 10);
+        const x2 = parseInt(document.getElementById('coordX2').value, 10);
+        const y2 = parseInt(document.getElementById('coordY2').value, 10);
+
+        if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+            showToast('Validation Error', 'Please enter all four coordinates (X1, Y1, X2, Y2)', 'error');
+            return;
+        }
+        if (x1 < 0 || y1 < 0 || x2 <= x1 || y2 <= y1) {
+            showToast('Validation Error', 'Coordinates must satisfy X1 >= 0, Y1 >= 0, X2 > X1, and Y2 > Y1', 'error');
+            return;
+        }
+        forceCoordinates = [x1, y1, x2, y2];
+    }
+
+    const probeTimeout = parseInt(document.getElementById('cameraProbeTimeout').value, 10);
+    const initTimeout = parseInt(document.getElementById('cameraInitTimeout').value, 10);
     const cameraName = document.getElementById('cameraName').value.trim();
 
     const camera = {
         name: cameraName || null,
         url: url,
-        alternate_urls: currentAlternateUrls.length > 0 ? [...currentAlternateUrls] : [],
+        alternate_urls: currentAlternateUrls.filter(u => u && u.trim()),
         imageurl: document.getElementById('cameraImageUrl').checked || null,
         showontop: document.getElementById('cameraShowOnTop').checked || null,
         enableaudio: document.getElementById('cameraEnableAudio').checked || null,
-        probe_timeout: parseInt(document.getElementById('cameraProbeTimeout').value) || null,
-        timeout_waiting_for_init_stream: parseInt(document.getElementById('cameraInitTimeout').value) || null,
+        probe_timeout: Number.isFinite(probeTimeout) && probeTimeout > 0 ? probeTimeout : null,
+        timeout_waiting_for_init_stream: Number.isFinite(initTimeout) && initTimeout > 0 ? initTimeout : null,
         freeform_advanced_mpv_options: document.getElementById('cameraMpvOptions').value.trim() || null,
-        force_coordinates: null,
+        force_coordinates: forceCoordinates,
         disabled: !document.getElementById('cameraEnabled').checked
     };
-
-    if (document.getElementById('cameraForceCoords').checked) {
-        const x1 = parseInt(document.getElementById('coordX1').value);
-        const y1 = parseInt(document.getElementById('coordY1').value);
-        const x2 = parseInt(document.getElementById('coordX2').value);
-        const y2 = parseInt(document.getElementById('coordY2').value);
-
-        if (!isNaN(x1) && !isNaN(y1) && !isNaN(x2) && !isNaN(y2)) {
-            camera.force_coordinates = [x1, y1, x2, y2];
-        }
-    }
 
     const screen = state.config.essentials.screens[state.currentScreenIndex];
 
@@ -829,9 +966,7 @@ async function playInVLC(index) {
     try {
         const response = await fetch(`${API_BASE}/api/play-vlc`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ url: camera.url })
         });
 
@@ -859,30 +994,31 @@ function deleteCamera(index) {
     }
 }
 
-
 // ===== Settings Management =====
 async function openSettingsModal() {
     const modal = document.getElementById('settingsModal');
     const autoStartToggle = document.getElementById('autoStartToggle');
     const portInput = document.getElementById('serverPort');
 
-    try {
-        // Fetch autostart status
-        const autoResponse = await fetch(`${API_BASE}/api/autostart`);
-        const autoData = await autoResponse.json();
+    autoStartToggle.disabled = false;
+    autoStartToggle.parentElement.title = '';
 
+    try {
+        const [autoResponse, settingsResponse] = await Promise.all([
+            fetch(`${API_BASE}/api/autostart`),
+            fetch(`${API_BASE}/api/settings`)
+        ]);
+
+        const autoData = await autoResponse.json();
         if (autoData.success) {
-            autoStartToggle.checked = autoData.enabled;
-            if (autoData.error && autoData.error.includes('Linux')) {
-                autoStartToggle.disabled = true;
-                autoStartToggle.parentElement.title = "Auto-start is only supported on Linux/systemd";
-            }
+            autoStartToggle.checked = Boolean(autoData.enabled);
+        } else {
+            autoStartToggle.checked = false;
+            autoStartToggle.disabled = true;
+            autoStartToggle.parentElement.title = autoData.error || 'Auto-start is only supported on Linux/systemd';
         }
 
-        // Fetch GUI settings (port)
-        const settingsResponse = await fetch(`${API_BASE}/api/settings`);
         const settingsData = await settingsResponse.json();
-
         if (settingsData.success) {
             portInput.value = settingsData.settings.port;
             portInput.dataset.originalPort = settingsData.settings.port;
@@ -892,11 +1028,7 @@ async function openSettingsModal() {
     }
 
     modal.classList.add('active');
-
-    // Check for updates
-    if (typeof checkForUpdates === 'function') {
-        checkForUpdates();
-    }
+    checkForUpdates();
 }
 
 function closeSettingsModal() {
@@ -906,8 +1038,13 @@ function closeSettingsModal() {
 async function saveSettings() {
     const autoStartToggle = document.getElementById('autoStartToggle');
     const portInput = document.getElementById('serverPort');
-    const newPort = parseInt(portInput.value);
-    const originalPort = parseInt(portInput.dataset.originalPort);
+    const newPort = parseInt(portInput.value, 10);
+    const originalPort = parseInt(portInput.dataset.originalPort, 10);
+
+    if (!Number.isFinite(newPort) || newPort < 1 || newPort > 65535) {
+        showToast('Invalid Port', 'Server port must be a number between 1 and 65535.', 'error');
+        return false;
+    }
 
     try {
         // 1. Save GUI settings (Port)
@@ -917,27 +1054,28 @@ async function saveSettings() {
             body: JSON.stringify({ port: newPort })
         });
         const settingsData = await settingsResponse.json();
-
         if (!settingsData.success) throw new Error(settingsData.error);
 
-        // 2. Save Auto-start (if changed)
-        // Note: It's better to just toggle it if the user clicked the toggle, 
-        // but for simplicity here we just check current state
-        await fetch(`${API_BASE}/api/autostart`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ enable: autoStartToggle.checked })
-        });
+        // 2. Save Auto-start only on platforms where it is supported
+        if (!autoStartToggle.disabled) {
+            const autoResp = await fetch(`${API_BASE}/api/autostart`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enable: autoStartToggle.checked })
+            });
+            const autoResult = await autoResp.json();
+            if (!autoResult.success) {
+                throw new Error(autoResult.error || 'Failed to update auto-start setting');
+            }
+        }
 
         showToast('Settings Saved', 'Your preferences have been updated.', 'success');
 
-        if (newPort !== originalPort) {
+        if (Number.isFinite(originalPort) && newPort !== originalPort) {
             const nextUrl = `${window.location.protocol}//${window.location.hostname}:${newPort}`;
-            if (confirm(`Port changed to ${newPort}. The server will need to be restarted to apply this change. Since this is an agentic environment, I can restart it for you, but you will need to manually change the URL in your browser to: ${nextUrl}\n\nWould you like me to attempt a server restart now?`)) {
-                // We'll let the agent restart the server after this
-                closeSettingsModal();
-                return true; // Indicate port changed
-            }
+            alert(`Port changed to ${newPort}.\n\nPlease restart the OpenSurv GUI server and open:\n${nextUrl}`);
+            closeSettingsModal();
+            return true;
         }
 
         closeSettingsModal();
@@ -947,11 +1085,6 @@ async function saveSettings() {
         showToast('Settings Error', error.message, 'error');
         return false;
     }
-}
-
-async function toggleAutoStart(enable) {
-    // This is now handled by saveSettings, but keeping it for immediate feedback if desired
-    // Or we can just let saveSettings handle everything.
 }
 
 // ===== Backups Management =====
@@ -973,6 +1106,7 @@ async function openBackupsModal() {
             }
 
             container.innerHTML = '';
+            const fragment = document.createDocumentFragment();
             data.backups.forEach(backup => {
                 const date = new Date(backup.modified).toLocaleString();
                 const size = (backup.size / 1024).toFixed(1) + ' KB';
@@ -981,11 +1115,11 @@ async function openBackupsModal() {
                 item.className = 'backup-item';
                 item.innerHTML = `
                     <div class="backup-info">
-                        <div class="backup-name">${backup.filename}</div>
-                        <div class="backup-meta">${date} • ${size}</div>
+                        <div class="backup-name">${escapeHtml(backup.filename)}</div>
+                        <div class="backup-meta">${escapeHtml(date)} • ${escapeHtml(size)}</div>
                     </div>
                     <div class="backup-actions">
-                        <button class="btn btn-secondary btn-sm" onclick="downloadBackup('${backup.filename}')">
+                        <button type="button" class="btn btn-secondary btn-sm download-backup-btn">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
                             </svg>
@@ -993,20 +1127,22 @@ async function openBackupsModal() {
                         </button>
                     </div>
                 `;
-                container.appendChild(item);
+                item.querySelector('.download-backup-btn').addEventListener('click', () => downloadBackup(backup.filename));
+                fragment.appendChild(item);
             });
+            container.appendChild(fragment);
         } else {
             throw new Error(data.error);
         }
     } catch (error) {
         console.error('Error loading backups:', error);
-        container.innerHTML = `<div class="loading-state" style="color: var(--danger-color);">Error: ${error.message}</div>`;
+        container.innerHTML = `<div class="loading-state" style="color: var(--danger-color);">Error: ${escapeHtml(error.message)}</div>`;
     }
 }
 
 async function downloadBackup(filename) {
     try {
-        const response = await fetch(`${API_BASE}/api/backups/${filename}`);
+        const response = await fetch(`${API_BASE}/api/backups/${encodeURIComponent(filename)}`);
         const data = await response.json();
 
         if (data.success) {
@@ -1032,8 +1168,7 @@ async function downloadBackup(filename) {
 function closeBackupsModal() {
     document.getElementById('backupsModal').classList.remove('active');
 }
-window.downloadBackup = downloadBackup; // Expose to onclick
-
+window.downloadBackup = downloadBackup;
 
 // ===== File Browser Management =====
 let currentBrowserPath = '/etc/opensurv';
@@ -1042,7 +1177,6 @@ let selectedExternalPath = null;
 async function openFileBrowser(path = currentBrowserPath) {
     const modal = document.getElementById('fileBrowserModal');
     const listContainer = document.getElementById('fileBrowserList');
-    const breadcrumbs = document.getElementById('fileBrowserBreadcrumbs');
     const importBtn = document.getElementById('fileBrowserModalImport');
     const selectedText = document.getElementById('selectedFilePath');
 
@@ -1063,13 +1197,13 @@ async function openFileBrowser(path = currentBrowserPath) {
         if (data.success) {
             currentBrowserPath = data.currentPath;
             renderBreadcrumbs(data.currentPath, data.platform);
-            renderFileList(data.items, data.platform);
+            renderFileList(data.items);
         } else {
             throw new Error(data.error);
         }
     } catch (error) {
         console.error('File browser error:', error);
-        listContainer.innerHTML = `<div class="loading-state" style="color: var(--danger-color);">Error: ${error.message}</div>`;
+        listContainer.innerHTML = `<div class="loading-state" style="color: var(--danger-color);">Error: ${escapeHtml(error.message)}</div>`;
     }
 }
 
@@ -1077,18 +1211,17 @@ function renderBreadcrumbs(path, platform) {
     const breadcrumbs = document.getElementById('fileBrowserBreadcrumbs');
     breadcrumbs.innerHTML = '';
 
-    // Split path and filter out empty strings
-    const separator = platform === 'nt' ? /[/\\]/ : /\//;
+    const isWindows = platform === 'nt';
+    const separator = isWindows ? /[/\\]/ : /\//;
     const parts = path.split(separator).filter(p => p !== '');
 
-    // Add root
     const rootItem = document.createElement('span');
     rootItem.className = 'breadcrumb-item';
-    rootItem.textContent = platform === 'nt' ? 'This PC' : 'Root (/)';
-    rootItem.onclick = () => openFileBrowser(platform === 'nt' ? 'C:\\' : '/');
+    rootItem.textContent = isWindows ? 'Drive Root' : 'Root (/)';
+    const defaultRoot = isWindows ? (parts[0] && parts[0].endsWith(':') ? `${parts[0]}\\` : 'C:\\') : '/';
+    rootItem.addEventListener('click', () => openFileBrowser(defaultRoot));
     breadcrumbs.appendChild(rootItem);
 
-    let currentPath = '';
     parts.forEach((part, index) => {
         const sep = document.createElement('span');
         sep.className = 'breadcrumb-separator';
@@ -1099,25 +1232,26 @@ function renderBreadcrumbs(path, platform) {
         item.className = 'breadcrumb-item';
         item.textContent = part;
 
-        const isWindows = platform === 'nt';
+        let targetPath;
         if (isWindows) {
-            currentPath = parts.slice(0, index + 1).join('\\');
-            if (currentPath.length === 1 && currentPath.match(/[A-Z]/i)) currentPath += ':\\';
-            else if (!currentPath.includes(':')) currentPath = parts[0] + ':\\' + parts.slice(1, index + 1).join('\\');
+            targetPath = parts.slice(0, index + 1).join('\\');
+            if (/^[A-Za-z]:$/.test(targetPath)) {
+                targetPath += '\\';
+            }
         } else {
-            currentPath = '/' + parts.slice(0, index + 1).join('/');
+            targetPath = '/' + parts.slice(0, index + 1).join('/');
         }
 
-        const targetPath = currentPath;
-        item.onclick = () => openFileBrowser(targetPath);
+        item.addEventListener('click', () => openFileBrowser(targetPath));
         breadcrumbs.appendChild(item);
     });
 }
 
-function renderFileList(items, platform) {
+function renderFileList(items) {
     const listContainer = document.getElementById('fileBrowserList');
     listContainer.innerHTML = '';
 
+    const fragment = document.createDocumentFragment();
     items.forEach(item => {
         const div = document.createElement('div');
         div.className = `file-item ${item.type}`;
@@ -1127,27 +1261,29 @@ function renderFileList(items, platform) {
             ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>'
             : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>';
 
+        const sizeText = item.size !== null && item.size !== undefined ? `${(item.size / 1024).toFixed(1)} KB` : '';
+
         div.innerHTML = `
             <div class="file-icon ${isFolder ? 'folder' : 'file'}">${icon}</div>
-            <div class="file-name">${item.name}</div>
-            <div class="file-size">${item.size ? (item.size / 1024).toFixed(1) + ' KB' : ''}</div>
+            <div class="file-name">${escapeHtml(item.name)}</div>
+            <div class="file-size">${escapeHtml(sizeText)}</div>
         `;
 
-        div.onclick = () => {
+        div.addEventListener('click', () => {
             if (isFolder) {
                 openFileBrowser(item.path);
             } else if (item.name.toLowerCase().endsWith('.yml') || item.name.toLowerCase().endsWith('.yaml')) {
-                // Select file
-                document.querySelectorAll('.file-item').forEach(el => el.classList.remove('selected'));
+                listContainer.querySelectorAll('.file-item.selected').forEach(el => el.classList.remove('selected'));
                 div.classList.add('selected');
                 selectedExternalPath = item.path;
                 document.getElementById('selectedFilePath').textContent = item.name;
                 document.getElementById('fileBrowserModalImport').disabled = false;
             }
-        };
+        });
 
-        listContainer.appendChild(div);
+        fragment.appendChild(div);
     });
+    listContainer.appendChild(fragment);
 }
 
 async function importExternalYaml() {
@@ -1164,11 +1300,16 @@ async function importExternalYaml() {
         if (data.success) {
             state.config = YAMLParser.parse(data.content);
             state.currentFilePath = selectedExternalPath;
-            document.getElementById('currentFilePath').textContent = state.currentFilePath;
+            state.currentScreenIndex = state.config.essentials.screens.length > 0 ? 0 : null;
 
-            renderScreensList();
             document.getElementById('disableAutorotation').checked = state.config.essentials.disable_autorotation;
-            showToast('Import Successful', `Loaded ${data.filename}`, 'success');
+            renderScreensList();
+            renderScreenEditor();
+            renderCamerasList();
+            checkExistingScreenshots();
+            markAsChanged();
+
+            showToast('Import Successful', `Loaded ${data.filename}. Click Save Config to apply.`, 'success');
             closeFileBrowser();
         } else {
             throw new Error(data.error);
@@ -1183,14 +1324,12 @@ function closeFileBrowser() {
     document.getElementById('fileBrowserModal').classList.remove('active');
 }
 
-// Update the original importConfig function to trigger our browser
-window.importConfig = function () {
+function importConfig() {
     openFileBrowser('/etc/opensurv');
-};
+}
+window.importConfig = importConfig;
 
 // ===== File Operations =====
-const API_BASE = window.location.origin;
-
 async function loadConfig() {
     try {
         const response = await fetch(`${API_BASE}/api/config`);
@@ -1198,17 +1337,22 @@ async function loadConfig() {
 
         if (data.success) {
             state.config = YAMLParser.parse(data.content);
-
-            // Update UI
-            // Update UI
-            document.getElementById('disableAutorotation').checked = state.config.essentials.disable_autorotation;
-            renderScreensList();
-
-            // Select first screen by default
-            if (state.config.essentials.screens.length > 0) {
-                selectScreen(0);
+            if (data.path) {
+                state.currentFilePath = data.path;
             }
 
+            document.getElementById('disableAutorotation').checked = state.config.essentials.disable_autorotation;
+
+            if (state.config.essentials.screens.length > 0) {
+                selectScreen(0);
+            } else {
+                state.currentScreenIndex = null;
+                renderScreensList();
+                renderScreenEditor();
+                renderCamerasList();
+            }
+
+            clearChangedFlag();
             showToast('Config Loaded', 'Configuration loaded successfully', 'success');
         } else {
             throw new Error(data.error || 'Failed to load configuration');
@@ -1221,20 +1365,14 @@ async function loadConfig() {
 
 async function saveConfig() {
     try {
-        // Update global settings
         state.config.essentials.disable_autorotation = document.getElementById('disableAutorotation').checked;
-
-        // Update current screen settings
-        updateScreenSettings();
+        updateScreenSettings(false);
 
         const yamlText = YAMLParser.stringify(state.config);
 
-        // Save to backend
         const response = await fetch(`${API_BASE}/api/config`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ content: yamlText })
         });
 
@@ -1243,39 +1381,32 @@ async function saveConfig() {
         if (data.success) {
             clearChangedFlag();
             showToast('Config Saved', 'Configuration saved successfully (backup created)', 'success');
-        } else {
-            throw new Error(data.error || 'Failed to save configuration');
+            return true;
         }
+        throw new Error(data.error || 'Failed to save configuration');
     } catch (error) {
         console.error('Error saving config:', error);
         showToast('Save Error', error.message || 'Failed to save configuration', 'error');
+        return false;
     }
 }
-
-/**
- * Replaced legacy import with File Browser
- */
-function importConfig() {
-    openFileBrowser('/etc/opensurv');
-}
+window.saveConfig = saveConfig;
 
 function exportConfig() {
     try {
-        // Update global settings
         state.config.essentials.disable_autorotation = document.getElementById('disableAutorotation').checked;
-
-        // Update current screen settings
-        updateScreenSettings();
+        updateScreenSettings(false);
 
         const yamlText = YAMLParser.stringify(state.config);
 
-        // Create download
         const blob = new Blob([yamlText], { type: 'text/yaml' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
         a.download = 'monitor1.yml';
+        document.body.appendChild(a);
         a.click();
+        document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
         showToast('Config Exported', 'Configuration exported to file', 'success');
@@ -1286,20 +1417,17 @@ function exportConfig() {
 }
 
 async function restartOpenSurv() {
-    if (!confirm('Are you sure you want to restart Tonys OpenSurv Manager? This will reload the configuration and restart the display.')) {
+    if (!confirm('Are you sure you want to restart OpenSurv? This will save your configuration and restart the display.')) {
         return;
     }
 
     try {
-        // Save current config first
-        await saveConfig();
+        const saved = await saveConfig();
+        if (!saved) return;
 
-        // Send restart command
         const response = await fetch(`${API_BASE}/api/restart`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            }
+            headers: { 'Content-Type': 'application/json' }
         });
 
         const data = await response.json();
@@ -1318,7 +1446,7 @@ async function restartOpenSurv() {
 async function checkExistingScreenshots() {
     if (state.currentScreenIndex === null) return;
     const screen = state.config.essentials.screens[state.currentScreenIndex];
-    if (screen.streams.length === 0) return;
+    if (!screen || screen.streams.length === 0) return;
 
     try {
         const payload = {
@@ -1336,7 +1464,6 @@ async function checkExistingScreenshots() {
         if (data.success && Object.keys(data.screenshots).length > 0) {
             state.screenshots = { ...state.screenshots, ...data.screenshots };
             renderCamerasList();
-            console.log(`Loaded ${Object.keys(data.screenshots).length} existing screenshots`);
         }
     } catch (error) {
         console.error('Error checking existing screenshots:', error);
@@ -1347,67 +1474,92 @@ async function retrieveScreenshots() {
     if (state.currentScreenIndex === null) return;
 
     const screen = state.config.essentials.screens[state.currentScreenIndex];
-    if (screen.streams.length === 0) {
+    if (!screen || screen.streams.length === 0) {
         showToast('No Cameras', 'Add cameras before retrieving screenshots', 'warning');
         return;
     }
 
+    // Deduplicate stream URLs so identical URLs aren't captured multiple times
+    const uniqueTargets = [];
+    const seenUrls = new Set();
+    screen.streams.forEach((stream, idx) => {
+        if (stream.url && !seenUrls.has(stream.url)) {
+            seenUrls.add(stream.url);
+            uniqueTargets.push({ url: stream.url, name: stream.name || `Camera ${idx + 1}` });
+        }
+    });
+
+    if (uniqueTargets.length === 0) {
+        showToast('No Streams', 'No valid stream URLs to capture', 'warning');
+        return;
+    }
+
     const btn = document.getElementById('retrieveScreenshotsBtn');
-    const originalText = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg> Retrieve Screenshots`; // Hardcoded original icon since we might lose it
+    const originalHtml = btn.innerHTML;
 
     btn.disabled = true;
-    showToast('Capture Started', `Starting individual capture for ${screen.streams.length} cameras...`, 'info');
+    showToast('Capture Started', `Capturing thumbnails for ${uniqueTargets.length} camera stream${uniqueTargets.length !== 1 ? 's' : ''}...`, 'info');
 
+    let completed = 0;
     let successCount = 0;
     let failCount = 0;
+    const total = uniqueTargets.length;
+
+    const updateButtonStatus = () => {
+        btn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg> Capturing ${completed}/${total}...`;
+    };
+
+    updateButtonStatus();
 
     try {
-        // Sequential processing for granular updates
-        for (let i = 0; i < screen.streams.length; i++) {
-            const stream = screen.streams[i];
-            const name = stream.name || `Camera ${i + 1}`;
+        // Bounded concurrency (up to 4 cameras at once) for fast parallel capture with live UI progress
+        const concurrency = Math.min(4, total);
+        let nextIndex = 0;
 
-            // Update button status
-            btn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg> Capturing ${i + 1}/${screen.streams.length}...`;
+        const worker = async () => {
+            while (nextIndex < total) {
+                const target = uniqueTargets[nextIndex++];
+                try {
+                    const response = await fetch(`${API_BASE}/api/screenshots/capture`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ streams: [{ url: target.url }] })
+                    });
 
-            // Optional: Scroll camera into view or highlight it
-            // const card = document.querySelectorAll('.camera-card')[i];
-            // if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    const data = await response.json();
 
-            try {
-                const response = await fetch(`${API_BASE}/api/screenshots/capture`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ streams: [{ url: stream.url }] }) // Send single stream
-                });
-
-                const data = await response.json();
-
-                if (data.success && data.screenshots && data.screenshots[stream.url]) {
-                    state.screenshots = { ...state.screenshots, ...data.screenshots };
-                    successCount++;
-                    // Update UI immediately for this camera
-                    renderCamerasList();
-                } else {
+                    if (data.success && data.screenshots && data.screenshots[target.url]) {
+                        state.screenshots[target.url] = data.screenshots[target.url];
+                        successCount++;
+                        renderCamerasList();
+                    } else {
+                        failCount++;
+                    }
+                } catch (err) {
+                    console.error(`Failed to capture ${target.name}:`, err);
                     failCount++;
+                } finally {
+                    completed++;
+                    updateButtonStatus();
                 }
-            } catch (err) {
-                console.error(`Failed to capture ${name}`, err);
-                failCount++;
             }
-        }
+        };
 
-        showToast('Capture Complete', `Successfully captured ${successCount} cameras. ${failCount > 0 ? `${failCount} failed.` : ''}`, successCount > 0 ? 'success' : 'warning');
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
+        showToast(
+            'Capture Complete',
+            `Successfully captured ${successCount} of ${total} stream${total !== 1 ? 's' : ''}.${failCount > 0 ? ` ${failCount} failed.` : ''}`,
+            successCount > 0 ? 'success' : 'warning'
+        );
     } catch (error) {
         console.error('Screenshot error:', error);
-        showToast('System Error', error.message || 'Fatal error during capture loop', 'error');
+        showToast('System Error', error.message || 'Fatal error during capture', 'error');
     } finally {
         btn.disabled = false;
-        btn.innerHTML = originalText;
+        btn.innerHTML = originalHtml;
     }
 }
-
 
 async function rebootSystem() {
     if (!confirm('WARNING: This will REBOOT the entire server. Are you sure?')) {
@@ -1432,236 +1584,6 @@ async function rebootSystem() {
     }
 }
 
-// ===== Screen Preview =====
-function showScreenPreview() {
-    if (state.currentScreenIndex === null) return;
-
-    const screen = state.config.essentials.screens[state.currentScreenIndex];
-    const modal = document.getElementById('previewModal');
-    const canvas = document.getElementById('previewCanvas');
-
-    // Clear previous preview
-    canvas.innerHTML = '';
-
-    // Assume 1920x1080 resolution (16:9)
-    const screenWidth = 1920;
-    const screenHeight = 1080;
-
-    // Get canvas dimensions for scaling
-    const canvasRect = canvas.getBoundingClientRect();
-    const scale = canvasRect.width / screenWidth;
-
-    // Calculate auto-layout if cameras don't have force_coordinates
-    const camerasWithCoords = screen.streams.filter(s => s.force_coordinates);
-    const camerasWithoutCoords = screen.streams.filter(s => !s.force_coordinates);
-
-    // Auto-calculate positions for cameras without coordinates
-    if (camerasWithoutCoords.length > 0) {
-        const columns = screen.nr_of_columns || 2;
-        const rows = Math.ceil(camerasWithoutCoords.length / columns);
-        const cellWidth = screenWidth / columns;
-        const cellHeight = screenHeight / rows;
-
-        camerasWithoutCoords.forEach((stream, index) => {
-            const col = index % columns;
-            const row = Math.floor(index / columns);
-
-            // Create temporary coordinates for preview
-            stream._previewCoords = [
-                col * cellWidth,
-                row * cellHeight,
-                (col + 1) * cellWidth,
-                (row + 1) * cellHeight
-            ];
-        });
-    }
-
-    // Render all cameras
-    screen.streams.forEach((stream, index) => {
-        const coords = stream.force_coordinates || stream._previewCoords;
-
-        if (!coords || coords.length !== 4) return;
-
-        const [x1, y1, x2, y2] = coords;
-        const width = x2 - x1;
-        const height = y2 - y1;
-
-        // Background image logic
-        const showImages = document.getElementById('togglePreviewImages').checked;
-        const screenshot = state.screenshots[stream.url];
-
-        const cameraDiv = document.createElement('div');
-        cameraDiv.className = 'preview-camera' + (stream.showontop ? ' show-on-top' : '');
-        cameraDiv.style.left = `${(x1 / screenWidth) * 100}%`;
-        cameraDiv.style.top = `${(y1 / screenHeight) * 100}%`;
-        cameraDiv.style.width = `${(width / screenWidth) * 100}%`;
-        cameraDiv.style.height = `${(height / screenHeight) * 100}%`;
-
-        if (showImages && screenshot) {
-            cameraDiv.style.backgroundImage = `url(/screenshots/${screenshot})`;
-            cameraDiv.classList.add('has-image');
-        }
-
-        const displayName = stream.name || `Camera ${index + 1}`;
-
-        cameraDiv.innerHTML = `
-            ${(!showImages || !screenshot) ? `
-            <div class="preview-camera-icon">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-                    <circle cx="12" cy="13" r="4"/>
-                </svg>
-            </div>` : ''}
-            <div class="preview-camera-name">${displayName}</div>
-            <div class="preview-camera-coords">${width}x${height}px</div>
-            <div class="preview-camera-coords">[${x1}, ${y1}, ${x2}, ${y2}]</div>
-        `;
-
-        cameraDiv.title = `${displayName}\nPosition: [${x1}, ${y1}, ${x2}, ${y2}]\nSize: ${width}x${height}px${stream.showontop ? '\nShow on Top: Yes' : ''}`;
-
-        canvas.appendChild(cameraDiv);
-
-        // Clean up temporary coordinates
-        delete stream._previewCoords;
-    });
-
-    // Update resolution display
-    document.getElementById('previewResolution').textContent = `Resolution: ${screenWidth}x${screenHeight} (16:9) • ${screen.streams.length} camera${screen.streams.length !== 1 ? 's' : ''}`;
-
-    // Show modal
-    modal.classList.add('active');
-}
-
-function closePreviewModal() {
-    document.getElementById('previewModal').classList.remove('active');
-}
-
-// ===== Event Listeners =====
-document.addEventListener('DOMContentLoaded', () => {
-    // Load initial config
-    loadConfig();
-
-    // Header buttons
-    document.getElementById('importBtn').addEventListener('click', importConfig);
-    document.getElementById('exportBtn').addEventListener('click', exportConfig);
-    document.getElementById('saveBtn').addEventListener('click', saveConfig);
-    document.getElementById('headerUpdatesBtn').addEventListener('click', () => {
-        openSettingsModal();
-        // Scroll to bottom to show updates section
-        const modalBody = document.querySelector('#settingsModal .modal-body');
-        if (modalBody) setTimeout(() => modalBody.scrollTop = modalBody.scrollHeight, 100);
-    });
-    document.getElementById('backupsBtn').addEventListener('click', openBackupsModal);
-    document.getElementById('settingsBtn').addEventListener('click', openSettingsModal);
-    document.getElementById('restartBtn').addEventListener('click', restartOpenSurv);
-
-    // Settings Modal
-    document.getElementById('settingsModalClose').addEventListener('click', closeSettingsModal);
-    document.getElementById('settingsModalCloseBtn').addEventListener('click', closeSettingsModal);
-    document.getElementById('saveSettingsBtn').addEventListener('click', saveSettings);
-
-    // Backups Modal
-    document.getElementById('backupsModalClose').addEventListener('click', closeBackupsModal);
-    document.getElementById('backupsModalOk').addEventListener('click', closeBackupsModal);
-
-    document.getElementById('settingsModal').addEventListener('click', (e) => {
-        if (e.target.id === 'settingsModal') closeSettingsModal();
-    });
-
-    document.getElementById('backupsModal').addEventListener('click', (e) => {
-        if (e.target.id === 'backupsModal') closeBackupsModal();
-    });
-
-    // File Browser Modal
-    document.getElementById('fileBrowserModalClose').addEventListener('click', closeFileBrowser);
-    document.getElementById('fileBrowserModalCancel').addEventListener('click', closeFileBrowser);
-    document.getElementById('fileBrowserModalImport').addEventListener('click', importExternalYaml);
-
-    document.getElementById('fileBrowserModal').addEventListener('click', (e) => {
-        if (e.target.id === 'fileBrowserModal') closeFileBrowser();
-    });
-
-    // Reboot Button
-    const rebootBtn = document.getElementById('rebootBtn');
-    if (rebootBtn) {
-        rebootBtn.addEventListener('click', rebootSystem);
-    }
-
-    // Sidebar
-    document.getElementById('addScreenBtn').addEventListener('click', addScreen);
-
-    // Screen editor
-    document.getElementById('deleteScreenBtn').addEventListener('click', deleteScreen);
-    document.getElementById('addCameraBtn').addEventListener('click', () => openCameraModal('add'));
-    document.getElementById('retrieveScreenshotsBtn').addEventListener('click', retrieveScreenshots);
-    document.getElementById('previewScreenBtn').addEventListener('click', () => {
-        if (typeof showScreenPreviewDraggable === 'function') {
-            showScreenPreviewDraggable();
-        } else {
-            showScreenPreview();
-        }
-    });
-
-    document.getElementById('togglePreviewImages').addEventListener('change', () => {
-        // Re-render preview to apply changes
-        if (typeof showScreenPreviewDraggable === 'function') {
-            showScreenPreviewDraggable();
-        } else {
-            // Fallback for non-draggable version (unlikely to be used but good for safety)
-            showScreenPreview();
-        }
-    });
-
-    // Screen settings - auto-save on change
-    document.getElementById('screenDuration').addEventListener('change', updateScreenSettings);
-    document.getElementById('screenColumns').addEventListener('change', updateScreenSettings);
-    document.getElementById('screenRotate90').addEventListener('change', updateScreenSettings);
-    document.getElementById('screenDisableProbing').addEventListener('change', updateScreenSettings);
-
-    // Camera modal
-    document.getElementById('modalClose').addEventListener('click', closeCameraModal);
-    document.getElementById('modalCancel').addEventListener('click', closeCameraModal);
-    document.getElementById('modalSave').addEventListener('click', saveCamera);
-
-    // Preview modal
-    document.getElementById('previewModalClose').addEventListener('click', () => {
-        if (typeof closePreviewModalDraggable === 'function') {
-            closePreviewModalDraggable();
-        } else {
-            closePreviewModal();
-        }
-    });
-    document.getElementById('previewModalOk').addEventListener('click', () => {
-        if (typeof closePreviewModalDraggable === 'function') {
-            closePreviewModalDraggable();
-        } else {
-            closePreviewModal();
-        }
-    });
-
-    // Force coordinates toggle
-    document.getElementById('cameraForceCoords').addEventListener('change', (e) => {
-        document.getElementById('coordsSection').style.display = e.target.checked ? 'block' : 'none';
-    });
-
-    // Close modal on background click
-    document.getElementById('cameraModal').addEventListener('click', (e) => {
-        if (e.target.id === 'cameraModal') {
-            closeCameraModal();
-        }
-    });
-
-    document.getElementById('previewModal').addEventListener('click', (e) => {
-        if (e.target.id === 'previewModal') {
-            if (typeof closePreviewModalDraggable === 'function') {
-                closePreviewModalDraggable();
-            } else {
-                closePreviewModal();
-            }
-        }
-    });
-});
-
 // ===== Update Management =====
 let updateDownloadUrl = null;
 
@@ -1673,9 +1595,10 @@ async function checkForUpdates() {
     const reinstallBtn = document.getElementById('reinstallUpdateBtn');
     const releaseNotes = document.getElementById('updateReleaseNotes');
 
-    if (!statusText) return; // Guard clause
+    if (!statusText) return;
 
     statusText.textContent = 'Checking for updates...';
+    statusText.style.color = 'var(--text-primary)';
     checkBtn.disabled = true;
     updateBtn.style.display = 'none';
     if (reinstallBtn) reinstallBtn.style.display = 'none';
@@ -1685,15 +1608,16 @@ async function checkForUpdates() {
         const response = await fetch(`${API_BASE}/api/update/check`);
         const data = await response.json();
 
-        // Update current version if returned
-        if (document.getElementById('currentVersionDisplay')) {
-            document.getElementById('currentVersionDisplay').textContent = data.current_version || '1.3.1';
+        const versionEl = document.getElementById('currentVersionDisplay');
+        const currentVersion = data.current_version || (versionEl ? versionEl.textContent : '2.0');
+        if (versionEl) {
+            versionEl.textContent = currentVersion;
         }
 
         if (data.update_available) {
-            statusText.textContent = `Update Available: ${data.latest_version}`;
+            statusText.textContent = `Update Available: v${data.latest_version}`;
             statusText.style.color = 'var(--success-color)';
-            statusSubtext.textContent = 'A new update is available for download.';
+            statusSubtext.textContent = `Current version: v${currentVersion} • A new update is available.`;
             statusSubtext.style.color = 'var(--text-muted)';
 
             updateDownloadUrl = data.download_url;
@@ -1706,13 +1630,12 @@ async function checkForUpdates() {
         } else if (data.error) {
             statusText.textContent = 'Check failed';
             statusSubtext.textContent = data.error;
-            statusSubtext.style.color = '#ef4444'; // Danger color
+            statusSubtext.style.color = 'var(--danger-color)';
         } else {
             statusText.textContent = 'You are on the latest version';
             statusText.style.color = 'var(--text-secondary)';
-            statusSubtext.textContent = `Current version: v${data.current_version}`;
+            statusSubtext.textContent = `Current version: v${currentVersion}`;
             statusSubtext.style.color = 'var(--text-muted)';
-            // Still allow reinstall if we got a download URL
             if (data.download_url) {
                 updateDownloadUrl = data.download_url;
                 if (reinstallBtn) reinstallBtn.style.display = 'block';
@@ -1722,7 +1645,7 @@ async function checkForUpdates() {
         console.error('Update check error:', error);
         statusText.textContent = 'Check failed';
         statusSubtext.textContent = 'Could not connect to update server';
-        statusSubtext.style.color = '#ef4444'; // Danger color
+        statusSubtext.style.color = 'var(--danger-color)';
     } finally {
         checkBtn.disabled = false;
     }
@@ -1734,17 +1657,17 @@ async function performUpdate() {
     const statusText = document.getElementById('updateStatusText');
     const updateBtn = document.getElementById('performUpdateBtn');
     const reinstallBtn = document.getElementById('reinstallUpdateBtn');
-    const checkBtn = document.getElementById('checkForUpdatesBtn'); // Get check button too
+    const checkBtn = document.getElementById('checkForUpdatesBtn');
 
-    if (!confirm('This will download and install the version from GitHub. The application will restart. Continue?')) {
+    if (!confirm('This will download and install the release from GitHub. The application will restart. Continue?')) {
         return;
     }
 
     statusText.textContent = 'Updating... Please wait.';
     updateBtn.disabled = true;
     if (reinstallBtn) reinstallBtn.disabled = true;
-    if (checkBtn) checkBtn.disabled = true; // Disable check button during update
-    updateBtn.innerHTML = 'Updating...';
+    if (checkBtn) checkBtn.disabled = true;
+    updateBtn.textContent = 'Updating...';
 
     try {
         const response = await fetch(`${API_BASE}/api/update/perform`, {
@@ -1757,13 +1680,11 @@ async function performUpdate() {
 
         if (data.success) {
             statusText.textContent = 'Updating...';
-            showToast('Update Started', 'The server is updating and will restart shortly. Please reload this page in a minute.', 'success');
+            showToast('Update Started', 'The server is updating and will restart shortly. Reloading page...', 'success');
 
-            // Disable UI
             document.body.style.opacity = '0.5';
             document.body.style.pointerEvents = 'none';
 
-            // Try to reload after 15 seconds
             setTimeout(() => {
                 location.reload();
             }, 15000);
@@ -1775,11 +1696,12 @@ async function performUpdate() {
         statusText.textContent = 'Update failed';
         showToast('Update Failed', error.message, 'error');
         updateBtn.disabled = false;
-        updateBtn.innerHTML = 'Update Now';
+        if (reinstallBtn) reinstallBtn.disabled = false;
+        if (checkBtn) checkBtn.disabled = false;
+        updateBtn.textContent = 'Update Now';
     }
 }
 
-// Expose to window for onclick handlers
 window.checkForUpdates = checkForUpdates;
 window.performUpdate = performUpdate;
 
@@ -1817,28 +1739,46 @@ function closeRawEditor() {
 }
 
 async function saveRawFile() {
-    if (!confirm('WARNING: Saving raw configuration will overwrite existing settings. Syntax errors may prevent the server from starting. Are you sure?')) {
+    const content = rawEditorContent.value;
+    if (!content.trim()) {
+        showToast('Validation Error', 'Configuration cannot be empty', 'error');
         return;
     }
 
-    const content = rawEditorContent.value;
     const saveBtn = document.getElementById('rawEditorSave');
     saveBtn.disabled = true;
-    saveBtn.innerHTML = 'Saving...';
+    saveBtn.textContent = 'Validating...';
 
     try {
+        // Validate YAML syntax before prompting to overwrite
+        const validateResp = await fetch(`${API_BASE}/api/validate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content })
+        });
+        const validateData = await validateResp.json();
+        if (!validateData.success) {
+            showToast('Invalid YAML Syntax', validateData.error || 'Please fix YAML syntax errors before saving.', 'error');
+            return;
+        }
+
+        if (!confirm('Save raw configuration and overwrite the existing file? A backup will be created automatically.')) {
+            return;
+        }
+
+        saveBtn.textContent = 'Saving...';
         const response = await fetch(`${API_BASE}/api/config`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content: content })
+            body: JSON.stringify({ content })
         });
 
         const data = await response.json();
 
         if (data.success) {
+            clearChangedFlag();
             showToast('Success', 'Configuration saved successfully', 'success');
             closeRawEditor();
-            // Reload main config to update UI
             loadConfig();
         } else {
             showToast('Error', data.error || 'Failed to save configuration', 'error');
@@ -1848,20 +1788,11 @@ async function saveRawFile() {
         showToast('Error', 'Failed to connect to server', 'error');
     } finally {
         saveBtn.disabled = false;
-        saveBtn.innerHTML = 'Save Changes';
+        saveBtn.textContent = 'Save Changes';
     }
 }
 
-if (rawEditorBtn) rawEditorBtn.addEventListener('click', openRawEditor);
-if (rawEditorClose) rawEditorClose.addEventListener('click', closeRawEditor);
-if (rawEditorCancel) rawEditorCancel.addEventListener('click', closeRawEditor);
-if (rawEditorSave) rawEditorSave.addEventListener('click', saveRawFile);
-
 // ===== Alternate URLs Management =====
-
-// Global array to store alternate URLs during editing
-let currentAlternateUrls = [];
-
 function renderAlternateUrlsList() {
     const container = document.getElementById('alternateUrlsList');
     container.innerHTML = '';
@@ -1871,41 +1802,42 @@ function renderAlternateUrlsList() {
         return;
     }
 
+    const fragment = document.createDocumentFragment();
     currentAlternateUrls.forEach((url, index) => {
         const urlItem = document.createElement('div');
-        urlItem.style.cssText = 'display: flex; gap: 8px; align-items: center; padding: 8px; background: rgba(255,255,255,0.05); border-radius: 4px;';
+        urlItem.className = 'alt-url-item';
 
-        urlItem.innerHTML = `
-            <input type="text" value="${url}" readonly 
-                   style="flex: 1; background: transparent; border: none; color: var(--text-primary); font-size: 0.85rem; cursor: default; padding: 4px;">
-            <button type="button" class="btn btn-sm btn-success activate-url-btn" data-index="${index}" 
-                    style="padding: 4px 12px; font-size: 0.85rem;">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px;">
-                    <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-                Activate
-            </button>
-            <button type="button" class="btn btn-sm btn-danger-outline remove-url-btn" data-index="${index}" 
-                    style="padding: 4px 8px; font-size: 0.85rem;">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-            </button>
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.readOnly = true;
+        input.value = url;
+        input.className = 'alt-url-input';
+
+        const activateBtn = document.createElement('button');
+        activateBtn.type = 'button';
+        activateBtn.className = 'btn btn-xs btn-secondary activate-url-btn';
+        activateBtn.textContent = 'Activate';
+        activateBtn.addEventListener('click', () => activateAlternateUrl(index));
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn btn-xs btn-ghost-danger remove-url-btn';
+        removeBtn.title = 'Remove Alternate URL';
+        removeBtn.innerHTML = `
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
         `;
+        removeBtn.addEventListener('click', () => removeAlternateUrl(index));
 
-        container.appendChild(urlItem);
+        urlItem.appendChild(input);
+        urlItem.appendChild(activateBtn);
+        urlItem.appendChild(removeBtn);
+        fragment.appendChild(urlItem);
     });
 
-    // Add event listeners for activate buttons
-    container.querySelectorAll('.activate-url-btn').forEach(btn => {
-        btn.addEventListener('click', () => activateAlternateUrl(parseInt(btn.dataset.index)));
-    });
-
-    // Add event listeners for remove buttons
-    container.querySelectorAll('.remove-url-btn').forEach(btn => {
-        btn.addEventListener('click', () => removeAlternateUrl(parseInt(btn.dataset.index)));
-    });
+    container.appendChild(fragment);
 }
 
 function addAlternateUrl() {
@@ -1917,16 +1849,12 @@ function addAlternateUrl() {
         return;
     }
 
-    // Check if URL already exists in alternates
     if (currentAlternateUrls.includes(currentActive)) {
         showToast('Duplicate URL', 'This URL is already in the alternate list', 'warning');
         return;
     }
 
-    // Add current active URL to alternates
     currentAlternateUrls.push(currentActive);
-
-    // Show section and render list
     document.getElementById('alternateUrlSection').style.display = 'block';
     renderAlternateUrlsList();
 
@@ -1938,13 +1866,21 @@ function activateAlternateUrl(index) {
     const currentActive = activeUrlInput.value.trim();
     const selectedUrl = currentAlternateUrls[index];
 
-    // Swap: put current active into the alternate list at the same position
-    currentAlternateUrls[index] = currentActive;
+    if (!selectedUrl) return;
 
-    // Set the selected URL as active
+    // Avoid inserting empty strings or creating duplicates in alternates
+    const alreadyExistsElsewhere = currentAlternateUrls.some((u, i) => i !== index && u === currentActive);
+    if (!currentActive || currentActive === selectedUrl || alreadyExistsElsewhere) {
+        currentAlternateUrls.splice(index, 1);
+    } else {
+        currentAlternateUrls[index] = currentActive;
+    }
+
     activeUrlInput.value = selectedUrl;
 
-    // Re-render the list
+    if (currentAlternateUrls.length === 0) {
+        document.getElementById('alternateUrlSection').style.display = 'none';
+    }
     renderAlternateUrlsList();
 
     showToast('URL Activated', 'Alternate URL is now active', 'success');
@@ -1953,7 +1889,6 @@ function activateAlternateUrl(index) {
 function removeAlternateUrl(index) {
     currentAlternateUrls.splice(index, 1);
 
-    // Hide section if no more alternates
     if (currentAlternateUrls.length === 0) {
         document.getElementById('alternateUrlSection').style.display = 'none';
     }
@@ -1962,16 +1897,239 @@ function removeAlternateUrl(index) {
     showToast('URL Removed', 'Alternate URL removed', 'success');
 }
 
-// Event listener for Add Alternate button
+// ===== Theme Management =====
+function getCurrentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme(theme, persist = true) {
+    const normalized = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', normalized);
+
+    if (persist) {
+        try {
+            localStorage.setItem('opensurv_theme', normalized);
+        } catch (e) {
+            // Ignore storage errors in restricted environments
+        }
+    }
+
+    const btn = document.getElementById('themeToggleBtn');
+    const sunIcon = document.getElementById('themeIconSun');
+    const moonIcon = document.getElementById('themeIconMoon');
+    const isLight = normalized === 'light';
+
+    if (sunIcon) sunIcon.style.display = isLight ? 'none' : '';
+    if (moonIcon) moonIcon.style.display = isLight ? '' : 'none';
+    if (btn) {
+        const label = isLight ? 'Switch to Dark Theme' : 'Switch to Light Theme';
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+    }
+}
+
+function toggleTheme() {
+    applyTheme(getCurrentTheme() === 'light' ? 'dark' : 'light', true);
+}
+
+// ===== Event Listeners =====
 document.addEventListener('DOMContentLoaded', () => {
+    // Sync theme toggle icon with active theme
+    applyTheme(getCurrentTheme(), false);
+
+    const themeToggleBtn = document.getElementById('themeToggleBtn');
+    if (themeToggleBtn) {
+        themeToggleBtn.addEventListener('click', toggleTheme);
+    }
+
+    window.addEventListener('storage', (e) => {
+        if (e.key === 'opensurv_theme' && (e.newValue === 'light' || e.newValue === 'dark')) {
+            applyTheme(e.newValue, false);
+        }
+    });
+
+    loadConfig();
+
+    // Header buttons
+    document.getElementById('importBtn').addEventListener('click', importConfig);
+    document.getElementById('exportBtn').addEventListener('click', exportConfig);
+    document.getElementById('saveBtn').addEventListener('click', saveConfig);
+    document.getElementById('headerUpdatesBtn').addEventListener('click', () => {
+        openSettingsModal();
+        const modalBody = document.querySelector('#settingsModal .modal-body');
+        if (modalBody) setTimeout(() => { modalBody.scrollTop = modalBody.scrollHeight; }, 100);
+    });
+    document.getElementById('backupsBtn').addEventListener('click', openBackupsModal);
+    document.getElementById('settingsBtn').addEventListener('click', openSettingsModal);
+    document.getElementById('restartBtn').addEventListener('click', restartOpenSurv);
+
+    const rebootBtn = document.getElementById('rebootBtn');
+    if (rebootBtn) rebootBtn.addEventListener('click', rebootSystem);
+
+    // Header "More" Dropdown Menu
+    const moreMenuBtn = document.getElementById('moreMenuBtn');
+    const moreMenu = document.getElementById('moreMenu');
+    if (moreMenuBtn && moreMenu) {
+        const closeMenu = () => {
+            moreMenu.classList.remove('open');
+            moreMenuBtn.setAttribute('aria-expanded', 'false');
+        };
+        moreMenuBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const isOpen = moreMenu.classList.toggle('open');
+            moreMenuBtn.setAttribute('aria-expanded', String(isOpen));
+        });
+        moreMenu.addEventListener('click', closeMenu);
+        document.addEventListener('click', closeMenu);
+    }
+
+    // Camera Filter Pills
+    const filterPills = document.getElementById('cameraFilterPills');
+    if (filterPills) {
+        filterPills.querySelectorAll('.filter-pill').forEach(pill => {
+            pill.addEventListener('click', () => {
+                state.cameraFilter = pill.dataset.filter || 'all';
+                filterPills.querySelectorAll('.filter-pill').forEach(p => p.classList.toggle('active', p === pill));
+                renderCamerasList();
+            });
+        });
+    }
+
+    // Settings Modal
+    document.getElementById('settingsModalClose').addEventListener('click', closeSettingsModal);
+    document.getElementById('settingsModalCloseBtn').addEventListener('click', closeSettingsModal);
+    document.getElementById('saveSettingsBtn').addEventListener('click', saveSettings);
+    document.getElementById('settingsModal').addEventListener('click', (e) => {
+        if (e.target.id === 'settingsModal') closeSettingsModal();
+    });
+
+    // Backups Modal
+    document.getElementById('backupsModalClose').addEventListener('click', closeBackupsModal);
+    document.getElementById('backupsModalOk').addEventListener('click', closeBackupsModal);
+    document.getElementById('backupsModal').addEventListener('click', (e) => {
+        if (e.target.id === 'backupsModal') closeBackupsModal();
+    });
+
+    // File Browser Modal
+    document.getElementById('fileBrowserModalClose').addEventListener('click', closeFileBrowser);
+    document.getElementById('fileBrowserModalCancel').addEventListener('click', closeFileBrowser);
+    document.getElementById('fileBrowserModalImport').addEventListener('click', importExternalYaml);
+    document.getElementById('fileBrowserModal').addEventListener('click', (e) => {
+        if (e.target.id === 'fileBrowserModal') closeFileBrowser();
+    });
+
+    // Raw Editor Modal
+    if (rawEditorBtn) rawEditorBtn.addEventListener('click', openRawEditor);
+    if (rawEditorClose) rawEditorClose.addEventListener('click', closeRawEditor);
+    if (rawEditorCancel) rawEditorCancel.addEventListener('click', closeRawEditor);
+    if (rawEditorSave) rawEditorSave.addEventListener('click', saveRawFile);
+    if (rawEditorModal) {
+        rawEditorModal.addEventListener('click', (e) => {
+            if (e.target.id === 'rawEditorModal') closeRawEditor();
+        });
+    }
+    // Insert 2 spaces instead of tab in YAML Raw Editor
+    if (rawEditorContent) {
+        rawEditorContent.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                const start = rawEditorContent.selectionStart;
+                const end = rawEditorContent.selectionEnd;
+                rawEditorContent.value = rawEditorContent.value.substring(0, start) + '  ' + rawEditorContent.value.substring(end);
+                rawEditorContent.selectionStart = rawEditorContent.selectionEnd = start + 2;
+            }
+        });
+    }
+
+    // Screen buttons (including Welcome Screen CTA)
+    document.getElementById('addScreenBtn').addEventListener('click', addScreen);
+    const welcomeAddScreenBtn = document.getElementById('welcomeAddScreenBtn');
+    if (welcomeAddScreenBtn) {
+        welcomeAddScreenBtn.addEventListener('click', addScreen);
+    }
+
+    // Screen editor
+    document.getElementById('deleteScreenBtn').addEventListener('click', deleteScreen);
+    document.getElementById('addCameraBtn').addEventListener('click', () => openCameraModal('add'));
+    document.getElementById('retrieveScreenshotsBtn').addEventListener('click', retrieveScreenshots);
+    document.getElementById('previewScreenBtn').addEventListener('click', () => {
+        if (typeof showScreenPreviewDraggable === 'function') {
+            showScreenPreviewDraggable();
+        }
+    });
+
+    document.getElementById('togglePreviewImages').addEventListener('change', () => {
+        if (typeof window.updatePreviewImagesVisibility === 'function') {
+            window.updatePreviewImagesVisibility();
+        } else if (typeof showScreenPreviewDraggable === 'function') {
+            showScreenPreviewDraggable();
+        }
+    });
+
+    // Screen & global settings change tracking
+    document.getElementById('screenDuration').addEventListener('change', () => updateScreenSettings(true));
+    document.getElementById('screenColumns').addEventListener('change', () => updateScreenSettings(true));
+    document.getElementById('screenRotate90').addEventListener('change', () => updateScreenSettings(true));
+    document.getElementById('screenDisableProbing').addEventListener('change', () => updateScreenSettings(true));
+    document.getElementById('disableAutorotation').addEventListener('change', (e) => {
+        state.config.essentials.disable_autorotation = e.target.checked;
+        markAsChanged();
+    });
+
+    // Camera modal
+    document.getElementById('modalClose').addEventListener('click', closeCameraModal);
+    document.getElementById('modalCancel').addEventListener('click', closeCameraModal);
+    document.getElementById('modalSave').addEventListener('click', saveCamera);
+    document.getElementById('cameraForceCoords').addEventListener('change', (e) => {
+        document.getElementById('coordsSection').style.display = e.target.checked ? 'block' : 'none';
+    });
+    document.getElementById('cameraModal').addEventListener('click', (e) => {
+        if (e.target.id === 'cameraModal') closeCameraModal();
+    });
+
+    // Alternate URL buttons
     const addAlternateBtn = document.getElementById('addAlternateUrlBtn');
-    if (addAlternateBtn) {
-        addAlternateBtn.addEventListener('click', addAlternateUrl);
-    }
-
+    if (addAlternateBtn) addAlternateBtn.addEventListener('click', addAlternateUrl);
     const saveAsAlternateBtn = document.getElementById('saveAsAlternateBtn');
-    if (saveAsAlternateBtn) {
-        saveAsAlternateBtn.addEventListener('click', addAlternateUrl); // Same function as Add Alternate
-    }
-});
+    if (saveAsAlternateBtn) saveAsAlternateBtn.addEventListener('click', addAlternateUrl);
 
+    // Preview modal
+    const handleClosePreview = () => {
+        if (typeof closePreviewModalDraggable === 'function') {
+            closePreviewModalDraggable();
+        }
+    };
+    document.getElementById('previewModalClose').addEventListener('click', handleClosePreview);
+    document.getElementById('previewModalOk').addEventListener('click', handleClosePreview);
+    document.getElementById('previewModal').addEventListener('click', (e) => {
+        if (e.target.id === 'previewModal') handleClosePreview();
+    });
+
+    // Escape key closes topmost open modal
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const modals = [
+            { id: 'cameraModal', close: closeCameraModal },
+            { id: 'rawEditorModal', close: closeRawEditor },
+            { id: 'fileBrowserModal', close: closeFileBrowser },
+            { id: 'backupsModal', close: closeBackupsModal },
+            { id: 'settingsModal', close: closeSettingsModal },
+            { id: 'previewModal', close: handleClosePreview }
+        ];
+        for (const m of modals) {
+            const el = document.getElementById(m.id);
+            if (el && el.classList.contains('active')) {
+                m.close();
+                break;
+            }
+        }
+    });
+
+    // Warn before leaving page with unsaved changes
+    window.addEventListener('beforeunload', (e) => {
+        if (state.hasUnsavedChanges) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
+});

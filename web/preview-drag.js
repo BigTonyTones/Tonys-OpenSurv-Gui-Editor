@@ -8,34 +8,174 @@ let previewState = {
     startTop: 0,
     startWidth: 0,
     startHeight: 0,
+    dragStartCoords: null,
+    canvasRect: null,
+    otherCameraRects: [],
     screenWidth: 1920,
     screenHeight: 1080,
     hasChanges: false,
-    selectedCamera: null
+    selectedCamera: null,
+    draftStreams: null // Map<streamIndex, { coords: [x1,y1,x2,y2], showontop: boolean, modifiedShowOnTop: boolean }>
+};
+
+function _escape(val) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(val);
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function _buildInitialDrafts(screen) {
+    const drafts = new Map();
+    const activeWithoutCoords = screen.streams
+        .map((stream, index) => ({ stream, index }))
+        .filter(({ stream }) => !stream.disabled && (!stream.force_coordinates || stream.force_coordinates.length !== 4));
+
+    const columns = screen.nr_of_columns || 2;
+    const rows = activeWithoutCoords.length > 0 ? Math.ceil(activeWithoutCoords.length / columns) : 1;
+    const cellWidth = previewState.screenWidth / columns;
+    const cellHeight = previewState.screenHeight / rows;
+
+    const autoCoordsMap = new Map();
+    activeWithoutCoords.forEach(({ index }, autoIdx) => {
+        const col = autoIdx % columns;
+        const row = Math.floor(autoIdx / columns);
+        autoCoordsMap.set(index, [
+            Math.round(col * cellWidth),
+            Math.round(row * cellHeight),
+            Math.round((col + 1) * cellWidth),
+            Math.round((row + 1) * cellHeight)
+        ]);
+    });
+
+    screen.streams.forEach((stream, index) => {
+        if (stream.disabled) return;
+        const coords = (stream.force_coordinates && stream.force_coordinates.length === 4)
+            ? [...stream.force_coordinates]
+            : autoCoordsMap.get(index);
+        if (!coords) return;
+
+        drafts.set(index, {
+            coords,
+            showontop: Boolean(stream.showontop),
+            originalShowOnTop: stream.showontop,
+            modifiedShowOnTop: false
+        });
+    });
+
+    return drafts;
+}
+
+function _applyCameraVisuals(camDiv, index, coords) {
+    const [x1, y1, x2, y2] = coords;
+    const width = x2 - x1;
+    const height = y2 - y1;
+
+    camDiv.style.left = `${(x1 / previewState.screenWidth) * 100}%`;
+    camDiv.style.top = `${(y1 / previewState.screenHeight) * 100}%`;
+    camDiv.style.width = `${(width / previewState.screenWidth) * 100}%`;
+    camDiv.style.height = `${(height / previewState.screenHeight) * 100}%`;
+    camDiv.dataset.coords = JSON.stringify(coords);
+
+    const coordsElements = camDiv.querySelectorAll('.preview-camera-coords');
+    if (coordsElements.length >= 2) {
+        coordsElements[0].textContent = `${width}x${height}px`;
+        coordsElements[1].textContent = `[${x1}, ${y1}, ${x2}, ${y2}]`;
+    }
+
+    const listItem = document.querySelector(`.preview-camera-item[data-index="${index}"]`);
+    if (listItem) {
+        const info = listItem.querySelector('.preview-camera-item-info');
+        if (info) info.textContent = `${width}x${height}px • [${x1}, ${y1}, ${x2}, ${y2}]`;
+    }
+
+    if (previewState.selectedCamera === index) {
+        const manualX = document.getElementById('manualX');
+        const manualY = document.getElementById('manualY');
+        const manualW = document.getElementById('manualWidth');
+        const manualH = document.getElementById('manualHeight');
+        if (manualX) manualX.value = x1;
+        if (manualY) manualY.value = y1;
+        if (manualW) manualW.value = width;
+        if (manualH) manualH.value = height;
+    }
+
+    if (previewState.draftStreams && previewState.draftStreams.has(index)) {
+        previewState.draftStreams.get(index).coords = coords;
+    }
+}
+
+function _applyCameraBackground(camDiv, stream, showImages) {
+    const screenshot = state.screenshots && state.screenshots[stream.url];
+    const iconEl = camDiv.querySelector('.preview-camera-icon');
+    const nameEl = camDiv.querySelector('.preview-camera-name');
+
+    if (showImages && screenshot) {
+        camDiv.style.backgroundImage = `url("/screenshots/${encodeURI(screenshot)}")`;
+        camDiv.style.backgroundSize = 'cover';
+        camDiv.style.backgroundPosition = 'center';
+        camDiv.classList.add('has-image');
+        if (iconEl) iconEl.style.display = 'none';
+        if (nameEl) {
+            nameEl.style.textShadow = '0 1px 3px rgba(0,0,0,0.8)';
+            nameEl.style.fontWeight = '700';
+        }
+    } else {
+        camDiv.style.backgroundImage = '';
+        camDiv.classList.remove('has-image');
+        if (iconEl) iconEl.style.display = '';
+        if (nameEl) {
+            nameEl.style.textShadow = '';
+            nameEl.style.fontWeight = '';
+        }
+    }
+}
+
+window.updatePreviewImagesVisibility = function () {
+    const modal = document.getElementById('previewModal');
+    if (!modal || !modal.classList.contains('active') || state.currentScreenIndex === null) return;
+
+    const screen = state.config.essentials.screens[state.currentScreenIndex];
+    const toggle = document.getElementById('togglePreviewImages');
+    const showImages = Boolean(toggle && toggle.checked);
+
+    document.querySelectorAll('#previewCanvas .preview-camera').forEach(camDiv => {
+        const index = parseInt(camDiv.dataset.index, 10);
+        const stream = screen.streams[index];
+        if (stream) {
+            _applyCameraBackground(camDiv, stream, showImages);
+        }
+    });
 };
 
 window.showScreenPreviewDraggable = function () {
     if (state.currentScreenIndex === null) return;
 
     const screen = state.config.essentials.screens[state.currentScreenIndex];
+    if (!screen) return;
+
     const modal = document.getElementById('previewModal');
     const canvas = document.getElementById('previewCanvas');
     const cameraList = document.getElementById('previewCameraList');
 
-    // Only sync resolution from global state if it's not already set in our session
-    // or if we're explicitly opening the modal (not re-rendering)
-    if (!modal.classList.contains('active')) {
+    // Initialize session state only when freshly opening the modal
+    const isFreshOpen = !modal.classList.contains('active');
+    if (isFreshOpen) {
         previewState.screenWidth = state.resolution.width;
         previewState.screenHeight = state.resolution.height;
         previewState.hasChanges = false;
         previewState.selectedCamera = null;
+        previewState.draftStreams = _buildInitialDrafts(screen);
+    } else if (!previewState.draftStreams) {
+        previewState.draftStreams = _buildInitialDrafts(screen);
     }
 
-    // Clear previous preview (keeping the grid)
     const grid = document.getElementById('previewGrid');
     const toggleGrid = document.getElementById('toggleGrid');
 
-    // Sync grid visibility with checkbox (which is auto-checked in HTML)
     if (toggleGrid && toggleGrid.checked) grid.classList.add('active');
     else grid.classList.remove('active');
 
@@ -66,185 +206,131 @@ window.showScreenPreviewDraggable = function () {
         customInputs.style.display = 'none';
     }
 
-    // Update canvas aspect ratio
     canvas.style.aspectRatio = `${previewState.screenWidth} / ${previewState.screenHeight}`;
-
     resWidth.value = previewState.screenWidth;
     resHeight.value = previewState.screenHeight;
 
-    // Calculate auto-layout if cameras don't have force_coordinates
-    const camerasWithoutCoords = screen.streams.filter(s => !s.force_coordinates && !s.disabled);
+    const showImages = Boolean(document.getElementById('togglePreviewImages') && document.getElementById('togglePreviewImages').checked);
+    const listFragment = document.createDocumentFragment();
+    const canvasFragment = document.createDocumentFragment();
 
-    if (camerasWithoutCoords.length > 0) {
-        const columns = screen.nr_of_columns || 2;
-        const rows = Math.ceil(camerasWithoutCoords.length / columns);
-        const cellWidth = previewState.screenWidth / columns;
-        const cellHeight = previewState.screenHeight / rows;
+    previewState.draftStreams.forEach((draft, index) => {
+        const stream = screen.streams[index];
+        if (!stream || stream.disabled) return;
 
-        camerasWithoutCoords.forEach((stream, index) => {
-            const col = index % columns;
-            const row = Math.floor(index / columns);
-
-            stream._previewCoords = [
-                Math.round(col * cellWidth),
-                Math.round(row * cellHeight),
-                Math.round((col + 1) * cellWidth),
-                Math.round((row + 1) * cellHeight)
-            ];
-        });
-    }
-
-    // Render all cameras
-    screen.streams.forEach((stream, index) => {
-        if (stream.disabled) return; // Don't show camera if it's disabled
-
-        const coords = stream.force_coordinates || stream._previewCoords;
-        if (!coords || coords.length !== 4) return;
-
-        const [x1, y1, x2, y2] = coords;
+        const [x1, y1, x2, y2] = draft.coords;
         const width = x2 - x1;
         const height = y2 - y1;
         const displayName = stream.name || `Camera ${index + 1}`;
+        const safeDisplayName = _escape(displayName);
 
-        // Create camera list item
+        // Sidebar list item
         const listItem = document.createElement('div');
-        listItem.className = `preview-camera-item ${stream.disabled ? 'disabled' : ''}`;
+        listItem.className = 'preview-camera-item';
         listItem.dataset.index = index;
         listItem.innerHTML = `
-            <div class="preview-camera-item-name">${displayName}</div>
+            <div class="preview-camera-item-name">${safeDisplayName}</div>
             <div class="preview-camera-item-info">${width}x${height}px • [${x1}, ${y1}, ${x2}, ${y2}]</div>
         `;
         listItem.addEventListener('click', () => selectPreviewCamera(index));
-        cameraList.appendChild(listItem);
+        listFragment.appendChild(listItem);
 
-        // Create camera box on canvas
+        // Canvas camera box
         const cameraDiv = document.createElement('div');
-        cameraDiv.className = 'preview-camera' +
-            (stream.showontop ? ' show-on-top' : '') +
-            (stream.disabled ? ' disabled' : '');
+        cameraDiv.className = 'preview-camera' + (draft.showontop ? ' show-on-top' : '');
         cameraDiv.style.left = `${(x1 / previewState.screenWidth) * 100}%`;
         cameraDiv.style.top = `${(y1 / previewState.screenHeight) * 100}%`;
         cameraDiv.style.width = `${(width / previewState.screenWidth) * 100}%`;
         cameraDiv.style.height = `${(height / previewState.screenHeight) * 100}%`;
         cameraDiv.style.cursor = 'grab';
         cameraDiv.dataset.index = index;
-
-        // Image support
-        const showImages = document.getElementById('togglePreviewImages') && document.getElementById('togglePreviewImages').checked;
-        const screenshot = state.screenshots[stream.url];
-
-        if (showImages && screenshot) {
-            cameraDiv.style.backgroundImage = `url(/screenshots/${screenshot})`;
-            cameraDiv.style.backgroundSize = 'cover';
-            cameraDiv.style.backgroundPosition = 'center';
-            cameraDiv.classList.add('has-image');
-        }
+        cameraDiv.dataset.coords = JSON.stringify([x1, y1, x2, y2]);
 
         cameraDiv.innerHTML = `
-            ${(!showImages || !screenshot) ? `
             <div class="preview-camera-icon">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
                     <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
                     <circle cx="12" cy="13" r="4"/>
                 </svg>
-            </div>` : ''}
-            <div class="preview-camera-name" style="${(showImages && screenshot) ? 'text-shadow: 0 1px 3px rgba(0,0,0,0.8); font-weight: 700;' : ''}">${displayName}</div>
+            </div>
+            <div class="preview-camera-name">${safeDisplayName}</div>
             <div class="preview-camera-coords">${width}x${height}px</div>
             <div class="preview-camera-coords">[${x1}, ${y1}, ${x2}, ${y2}]</div>
             <div class="preview-resize-handle"></div>
         `;
 
-        cameraDiv.title = `${displayName}\nClick to select, then drag or use arrows to move. Drag corner to resize.`;
+        _applyCameraBackground(cameraDiv, stream, showImages);
+        cameraDiv.title = `${displayName}\nClick to select, then drag or use arrow keys to move. Drag corner to resize.`;
 
-        cameraDiv.addEventListener('click', (e) => {
+        cameraDiv.addEventListener('click', () => {
             if (!previewState.dragging && !previewState.resizing) {
                 selectPreviewCamera(index);
             }
         });
 
-        // Initialize dataset coords
-        cameraDiv.dataset.coords = JSON.stringify([x1, y1, x2, y2]);
-
         setupDragAndResize(cameraDiv, canvas);
-        canvas.appendChild(cameraDiv);
+        canvasFragment.appendChild(cameraDiv);
     });
+
+    cameraList.appendChild(listFragment);
+    canvas.appendChild(canvasFragment);
+
+    modal.classList.add('active');
+    fitPreviewCanvas();
+
+    // Restore selection if re-rendering (e.g. after resolution change)
+    if (previewState.selectedCamera !== null && previewState.draftStreams.has(previewState.selectedCamera)) {
+        selectPreviewCamera(previewState.selectedCamera);
+    } else {
+        const manualSection = document.getElementById('manualEntrySection');
+        if (manualSection) manualSection.style.display = 'none';
+    }
 
     updatePreviewInfo();
-    modal.classList.add('active');
     updatePreviewSaveButton();
-    setupSidebarDragging();
+    initPreviewControls();
 };
 
-function setupSidebarDragging() {
-    const sidebar = document.querySelector('.preview-sidebar-overlay');
-    const title = sidebar.querySelector('.preview-sidebar-title');
-    if (!sidebar || !title || sidebar.dataset.draggableInitialized) return;
+function fitPreviewCanvas() {
+    const stage = document.querySelector('.preview-stage');
+    const canvas = document.getElementById('previewCanvas');
+    if (!stage || !canvas) return;
 
-    let isDraggingSidebar = false;
-    let startSidebarX, startSidebarY;
-    let startSidebarLeft, startSidebarTop;
+    const availW = Math.max(200, stage.clientWidth - 40);
+    const availH = Math.max(150, stage.clientHeight - 40);
+    const ratio = previewState.screenWidth / previewState.screenHeight;
 
-    title.style.cursor = 'move';
-    title.addEventListener('mousedown', (e) => {
-        isDraggingSidebar = true;
-        startSidebarX = e.clientX;
-        startSidebarY = e.clientY;
+    let targetW = availW;
+    let targetH = targetW / ratio;
+    if (targetH > availH) {
+        targetH = availH;
+        targetW = targetH * ratio;
+    }
 
-        const rect = sidebar.getBoundingClientRect();
-        const parentRect = sidebar.parentElement.getBoundingClientRect();
-
-        startSidebarLeft = rect.left - parentRect.left;
-        startSidebarTop = rect.top - parentRect.top;
-
-        e.preventDefault();
-        e.stopPropagation();
-    });
-
-    document.addEventListener('mousemove', (e) => {
-        if (!isDraggingSidebar) return;
-
-        const deltaX = e.clientX - startSidebarX;
-        const deltaY = e.clientY - startSidebarY;
-
-        const parentRect = sidebar.parentElement.getBoundingClientRect();
-        const sidebarRect = sidebar.getBoundingClientRect();
-
-        let newLeft = startSidebarLeft + deltaX;
-        let newTop = startSidebarTop + deltaY;
-
-        // Constrain within parent
-        newLeft = Math.max(10, Math.min(newLeft, parentRect.width - sidebarRect.width - 10));
-        newTop = Math.max(10, Math.min(newTop, parentRect.height - sidebarRect.height - 10));
-
-        sidebar.style.left = `${newLeft}px`;
-        sidebar.style.top = `${newTop}px`;
-        sidebar.style.right = 'auto'; // Disable the default right positioning if any
-    });
-
-    document.addEventListener('mouseup', () => {
-        isDraggingSidebar = false;
-    });
-
-    sidebar.dataset.draggableInitialized = "true";
+    canvas.style.width = `${Math.floor(targetW)}px`;
+    canvas.style.height = `${Math.floor(targetH)}px`;
 }
+
+window.addEventListener('resize', () => {
+    const modal = document.getElementById('previewModal');
+    if (modal && modal.classList.contains('active')) {
+        fitPreviewCanvas();
+    }
+});
 
 function selectPreviewCamera(index) {
     previewState.selectedCamera = index;
 
     document.querySelectorAll('.preview-camera-item').forEach((item) => {
-        if (parseInt(item.dataset.index) === index) {
-            item.classList.add('selected');
-        } else {
-            item.classList.remove('selected');
-        }
+        item.classList.toggle('selected', parseInt(item.dataset.index, 10) === index);
     });
 
     document.querySelectorAll('.preview-camera').forEach((cam) => {
-        if (parseInt(cam.dataset.index) === index) {
+        const isSelected = parseInt(cam.dataset.index, 10) === index;
+        if (isSelected) {
             cam.style.zIndex = '100';
-            cam.style.boxShadow = '0 0 0 3px var(--primary-color), 0 0 20px rgba(102, 126, 234, 0.5)';
+            cam.style.boxShadow = '0 0 0 2px #ffffff, 0 0 0 4px var(--primary-color)';
 
-            // Show and update manual entry section
             const manualSection = document.getElementById('manualEntrySection');
             const coords = JSON.parse(cam.dataset.coords || '[0,0,0,0]');
             if (manualSection) {
@@ -270,17 +356,31 @@ function setupDragAndResize(cameraDiv, canvas) {
         e.preventDefault();
         e.stopPropagation();
 
-        const index = parseInt(cameraDiv.dataset.index);
+        const index = parseInt(cameraDiv.dataset.index, 10);
         selectPreviewCamera(index);
 
-        previewState.dragging = cameraDiv;
-        const rect = cameraDiv.getBoundingClientRect();
         const canvasRect = canvas.getBoundingClientRect();
+        const rect = cameraDiv.getBoundingClientRect();
 
+        previewState.dragging = cameraDiv;
+        previewState.canvasRect = canvasRect;
         previewState.startX = e.clientX;
         previewState.startY = e.clientY;
         previewState.startLeft = rect.left - canvasRect.left;
         previewState.startTop = rect.top - canvasRect.top;
+        previewState.startWidth = rect.width;
+        previewState.startHeight = rect.height;
+        previewState.dragStartCoords = JSON.parse(cameraDiv.dataset.coords || '[0,0,0,0]');
+
+        // Cache other camera bounds once on drag start to avoid per-frame DOM reflows
+        previewState.otherCameraRects = Array.from(canvas.querySelectorAll('.preview-camera'))
+            .filter(cam => cam !== cameraDiv)
+            .map(cam => {
+                const r = cam.getBoundingClientRect();
+                const left = r.left - canvasRect.left;
+                const top = r.top - canvasRect.top;
+                return { left, top, right: left + r.width, bottom: top + r.height };
+            });
 
         cameraDiv.style.cursor = 'grabbing';
     });
@@ -290,27 +390,77 @@ function setupDragAndResize(cameraDiv, canvas) {
             e.preventDefault();
             e.stopPropagation();
 
-            const index = parseInt(cameraDiv.dataset.index);
+            const index = parseInt(cameraDiv.dataset.index, 10);
             selectPreviewCamera(index);
 
-            previewState.resizing = cameraDiv;
+            const canvasRect = canvas.getBoundingClientRect();
             const rect = cameraDiv.getBoundingClientRect();
 
+            previewState.resizing = cameraDiv;
+            previewState.canvasRect = canvasRect;
             previewState.startX = e.clientX;
             previewState.startY = e.clientY;
+            previewState.startLeft = rect.left - canvasRect.left;
+            previewState.startTop = rect.top - canvasRect.top;
             previewState.startWidth = rect.width;
             previewState.startHeight = rect.height;
+            previewState.dragStartCoords = JSON.parse(cameraDiv.dataset.coords || '[0,0,0,0]');
         });
     }
 }
 
-// Global mouse move handler with snapping
-document.addEventListener('mousemove', (e) => {
+// Reusable snap guide elements
+let _snapGuidePool = [];
+
+function showSnapGuides(guides, canvasRect) {
     const canvas = document.getElementById('previewCanvas');
     if (!canvas) return;
 
-    const canvasRect = canvas.getBoundingClientRect();
+    // Remove stale guides if canvas was cleared
+    _snapGuidePool = _snapGuidePool.filter(el => el.parentElement === canvas);
+
+    for (let i = 0; i < guides.length; i++) {
+        let line = _snapGuidePool[i];
+        if (!line) {
+            line = document.createElement('div');
+            line.className = 'snap-guide';
+            canvas.appendChild(line);
+            _snapGuidePool.push(line);
+        }
+        const guide = guides[i];
+        line.style.display = 'block';
+        if (guide.type === 'vertical') {
+            line.style.left = `${(guide.position / canvasRect.width) * 100}%`;
+            line.style.top = '0';
+            line.style.width = '2px';
+            line.style.height = '100%';
+        } else {
+            line.style.left = '0';
+            line.style.top = `${(guide.position / canvasRect.height) * 100}%`;
+            line.style.width = '100%';
+            line.style.height = '2px';
+        }
+    }
+
+    for (let i = guides.length; i < _snapGuidePool.length; i++) {
+        _snapGuidePool[i].style.display = 'none';
+    }
+}
+
+function clearSnapGuides() {
+    _snapGuidePool.forEach(g => { g.style.display = 'none'; });
+}
+
+// Global mouse move handler (zero per-frame getBoundingClientRect calls)
+document.addEventListener('mousemove', (e) => {
+    if (!previewState.dragging && !previewState.resizing) return;
+
+    const canvasRect = previewState.canvasRect;
+    if (!canvasRect || canvasRect.width <= 0 || canvasRect.height <= 0) return;
+
     const snapThreshold = 10;
+    const scaleX = previewState.screenWidth / canvasRect.width;
+    const scaleY = previewState.screenHeight / canvasRect.height;
 
     if (previewState.dragging) {
         const deltaX = e.clientX - previewState.startX;
@@ -319,33 +469,63 @@ document.addEventListener('mousemove', (e) => {
         let newLeft = previewState.startLeft + deltaX;
         let newTop = previewState.startTop + deltaY;
 
-        const draggedWidth = previewState.dragging.offsetWidth;
-        const draggedHeight = previewState.dragging.offsetHeight;
+        const draggedWidth = previewState.startWidth;
+        const draggedHeight = previewState.startHeight;
 
-        let snapX = null, snapY = null;
+        let snapX = null;
+        let snapY = null;
         const snapGuides = [];
-        const otherCameras = Array.from(canvas.querySelectorAll('.preview-camera')).filter(cam => cam !== previewState.dragging);
 
-        // Snap to edges
-        if (Math.abs(newLeft) < snapThreshold) { snapX = 0; snapGuides.push({ type: 'vertical', position: 0 }); }
-        if (Math.abs(newTop) < snapThreshold) { snapY = 0; snapGuides.push({ type: 'horizontal', position: 0 }); }
-        if (Math.abs((newLeft + draggedWidth) - canvasRect.width) < snapThreshold) { snapX = canvasRect.width - draggedWidth; snapGuides.push({ type: 'vertical', position: canvasRect.width }); }
-        if (Math.abs((newTop + draggedHeight) - canvasRect.height) < snapThreshold) { snapY = canvasRect.height - draggedHeight; snapGuides.push({ type: 'horizontal', position: canvasRect.height }); }
+        // Snap to canvas edges
+        if (Math.abs(newLeft) < snapThreshold) {
+            snapX = 0;
+            snapGuides.push({ type: 'vertical', position: 0 });
+        } else if (Math.abs((newLeft + draggedWidth) - canvasRect.width) < snapThreshold) {
+            snapX = canvasRect.width - draggedWidth;
+            snapGuides.push({ type: 'vertical', position: canvasRect.width });
+        }
 
-        otherCameras.forEach(cam => {
-            const rect = cam.getBoundingClientRect();
-            const camLeft = rect.left - canvasRect.left, camTop = rect.top - canvasRect.top;
-            const camRight = camLeft + rect.width, camBottom = camTop + rect.height;
+        if (Math.abs(newTop) < snapThreshold) {
+            snapY = 0;
+            snapGuides.push({ type: 'horizontal', position: 0 });
+        } else if (Math.abs((newTop + draggedHeight) - canvasRect.height) < snapThreshold) {
+            snapY = canvasRect.height - draggedHeight;
+            snapGuides.push({ type: 'horizontal', position: canvasRect.height });
+        }
 
-            if (Math.abs(newLeft - camLeft) < snapThreshold) { snapX = camLeft; snapGuides.push({ type: 'vertical', position: camLeft }); }
-            if (Math.abs(newLeft - camRight) < snapThreshold) { snapX = camRight; snapGuides.push({ type: 'vertical', position: camRight }); }
-            if (Math.abs((newLeft + draggedWidth) - camLeft) < snapThreshold) { snapX = camLeft - draggedWidth; snapGuides.push({ type: 'vertical', position: camLeft }); }
-            if (Math.abs((newLeft + draggedWidth) - camRight) < snapThreshold) { snapX = camRight - draggedWidth; snapGuides.push({ type: 'vertical', position: camRight }); }
-            if (Math.abs(newTop - camTop) < snapThreshold) { snapY = camTop; snapGuides.push({ type: 'horizontal', position: camTop }); }
-            if (Math.abs(newTop - camBottom) < snapThreshold) { snapY = camBottom; snapGuides.push({ type: 'horizontal', position: camBottom }); }
-            if (Math.abs((newTop + draggedHeight) - camTop) < snapThreshold) { snapY = camTop - draggedHeight; snapGuides.push({ type: 'horizontal', position: camTop }); }
-            if (Math.abs((newTop + draggedHeight) - camBottom) < snapThreshold) { snapY = camBottom - draggedHeight; snapGuides.push({ type: 'horizontal', position: camBottom }); }
-        });
+        // Snap to other cached cameras
+        for (const other of previewState.otherCameraRects) {
+            if (snapX === null) {
+                if (Math.abs(newLeft - other.left) < snapThreshold) {
+                    snapX = other.left;
+                    snapGuides.push({ type: 'vertical', position: other.left });
+                } else if (Math.abs(newLeft - other.right) < snapThreshold) {
+                    snapX = other.right;
+                    snapGuides.push({ type: 'vertical', position: other.right });
+                } else if (Math.abs((newLeft + draggedWidth) - other.left) < snapThreshold) {
+                    snapX = other.left - draggedWidth;
+                    snapGuides.push({ type: 'vertical', position: other.left });
+                } else if (Math.abs((newLeft + draggedWidth) - other.right) < snapThreshold) {
+                    snapX = other.right - draggedWidth;
+                    snapGuides.push({ type: 'vertical', position: other.right });
+                }
+            }
+            if (snapY === null) {
+                if (Math.abs(newTop - other.top) < snapThreshold) {
+                    snapY = other.top;
+                    snapGuides.push({ type: 'horizontal', position: other.top });
+                } else if (Math.abs(newTop - other.bottom) < snapThreshold) {
+                    snapY = other.bottom;
+                    snapGuides.push({ type: 'horizontal', position: other.bottom });
+                } else if (Math.abs((newTop + draggedHeight) - other.top) < snapThreshold) {
+                    snapY = other.top - draggedHeight;
+                    snapGuides.push({ type: 'horizontal', position: other.top });
+                } else if (Math.abs((newTop + draggedHeight) - other.bottom) < snapThreshold) {
+                    snapY = other.bottom - draggedHeight;
+                    snapGuides.push({ type: 'horizontal', position: other.bottom });
+                }
+            }
+        }
 
         if (snapX !== null) newLeft = snapX;
         if (snapY !== null) newTop = snapY;
@@ -353,54 +533,56 @@ document.addEventListener('mousemove', (e) => {
         const constrainedLeft = Math.max(0, Math.min(newLeft, canvasRect.width - draggedWidth));
         const constrainedTop = Math.max(0, Math.min(newTop, canvasRect.height - draggedHeight));
 
-        previewState.dragging.style.left = `${(constrainedLeft / canvasRect.width) * 100}%`;
-        previewState.dragging.style.top = `${(constrainedTop / canvasRect.height) * 100}%`;
+        // Preserve exact pixel width & height from drag start to prevent +/-1px rounding drift
+        const [origX1, origY1, origX2, origY2] = previewState.dragStartCoords;
+        const origW = Math.min(origX2 - origX1, previewState.screenWidth);
+        const origH = Math.min(origY2 - origY1, previewState.screenHeight);
 
+        const x1 = Math.max(0, Math.min(Math.round(constrainedLeft * scaleX), previewState.screenWidth - origW));
+        const y1 = Math.max(0, Math.min(Math.round(constrainedTop * scaleY), previewState.screenHeight - origH));
+        const x2 = x1 + origW;
+        const y2 = y1 + origH;
+
+        const index = parseInt(previewState.dragging.dataset.index, 10);
         showSnapGuides(snapGuides, canvasRect);
-        updateCameraCoords(previewState.dragging, canvasRect);
+        _applyCameraVisuals(previewState.dragging, index, [x1, y1, x2, y2]);
+
         previewState.hasChanges = true;
+        updatePreviewInfo();
     }
 
     if (previewState.resizing) {
         const deltaX = e.clientX - previewState.startX;
         const deltaY = e.clientY - previewState.startY;
-        const newWidth = Math.max(50, previewState.startWidth + deltaX);
-        const newHeight = Math.max(50, previewState.startHeight + deltaY);
-        const rect = previewState.resizing.getBoundingClientRect();
-        const constrainedWidth = Math.min(newWidth, canvasRect.right - rect.left);
-        const constrainedHeight = Math.min(newHeight, canvasRect.bottom - rect.top);
 
-        previewState.resizing.style.width = `${(constrainedWidth / canvasRect.width) * 100}%`;
-        previewState.resizing.style.height = `${(constrainedHeight / canvasRect.height) * 100}%`;
+        const minCssW = Math.max(20, 10 / scaleX);
+        const minCssH = Math.max(20, 10 / scaleY);
+        const maxCssW = Math.max(minCssW, canvasRect.width - previewState.startLeft);
+        const maxCssH = Math.max(minCssH, canvasRect.height - previewState.startTop);
 
-        updateCameraCoords(previewState.resizing, canvasRect);
+        const constrainedWidth = Math.max(minCssW, Math.min(previewState.startWidth + deltaX, maxCssW));
+        const constrainedHeight = Math.max(minCssH, Math.min(previewState.startHeight + deltaY, maxCssH));
+
+        const [origX1, origY1] = previewState.dragStartCoords;
+        const x1 = Math.max(0, Math.min(origX1, previewState.screenWidth - 10));
+        const y1 = Math.max(0, Math.min(origY1, previewState.screenHeight - 10));
+        const x2 = Math.max(x1 + 10, Math.min(Math.round(x1 + constrainedWidth * scaleX), previewState.screenWidth));
+        const y2 = Math.max(y1 + 10, Math.min(Math.round(y1 + constrainedHeight * scaleY), previewState.screenHeight));
+
+        const index = parseInt(previewState.resizing.dataset.index, 10);
+        _applyCameraVisuals(previewState.resizing, index, [x1, y1, x2, y2]);
+
         previewState.hasChanges = true;
+        updatePreviewInfo();
     }
 });
-
-function showSnapGuides(guides, canvasRect) {
-    document.querySelectorAll('.snap-guide').forEach(g => g.remove());
-    if (guides.length === 0) return;
-    const canvas = document.getElementById('previewCanvas');
-    guides.forEach(guide => {
-        const line = document.createElement('div');
-        line.className = 'snap-guide';
-        if (guide.type === 'vertical') {
-            line.style.left = `${(guide.position / canvasRect.width) * 100}%`;
-            line.style.top = '0'; line.style.width = '2px'; line.style.height = '100%';
-        } else {
-            line.style.left = '0'; line.style.top = `${(guide.position / canvasRect.height) * 100}%`;
-            line.style.width = '100%'; line.style.height = '2px';
-        }
-        canvas.appendChild(line);
-    });
-}
 
 document.addEventListener('mouseup', () => {
     if (previewState.dragging) {
         previewState.dragging.style.cursor = 'grab';
         previewState.dragging = null;
-        document.querySelectorAll('.snap-guide').forEach(g => g.remove());
+        previewState.otherCameraRects = [];
+        clearSnapGuides();
         updatePreviewSaveButton();
     }
     if (previewState.resizing) {
@@ -411,140 +593,77 @@ document.addEventListener('mouseup', () => {
 
 // Arrow Key Fine-tuning
 document.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
     if (previewState.selectedCamera === null || previewState.dragging || previewState.resizing) return;
-    const canvas = document.getElementById('previewCanvas');
-    if (!canvas || !document.getElementById('previewModal').classList.contains('active')) return;
+
+    // Do not hijack arrow keys while typing inside an input/select/textarea
+    const activeTag = e.target && e.target.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+        return;
+    }
+
+    const modal = document.getElementById('previewModal');
+    if (!modal || !modal.classList.contains('active')) return;
 
     const camDiv = document.querySelector(`.preview-camera[data-index="${previewState.selectedCamera}"]`);
     if (!camDiv) return;
 
     let [x1, y1, x2, y2] = JSON.parse(camDiv.dataset.coords || '[0,0,0,0]');
-    const width = x2 - x1;
-    const height = y2 - y1;
-
-    // Movement step: 1px normally, 10px with Shift
     const step = e.shiftKey ? 10 : 1;
     let moved = false;
 
     if (e.key === 'ArrowLeft') {
-        // Move left, clamp to 0
         const newX1 = Math.max(0, x1 - step);
-        const diff = x1 - newX1; // Actual distance moved
+        const diff = x1 - newX1;
         x1 = newX1;
         x2 -= diff;
-        moved = true;
-    }
-    else if (e.key === 'ArrowRight') {
-        // Move right, clamp to screenWidth
+        moved = diff !== 0;
+    } else if (e.key === 'ArrowRight') {
         const newX2 = Math.min(previewState.screenWidth, x2 + step);
         const diff = newX2 - x2;
         x2 = newX2;
         x1 += diff;
-        moved = true;
-    }
-    else if (e.key === 'ArrowUp') {
-        // Move up, clamp to 0
+        moved = diff !== 0;
+    } else if (e.key === 'ArrowUp') {
         const newY1 = Math.max(0, y1 - step);
         const diff = y1 - newY1;
         y1 = newY1;
         y2 -= diff;
-        moved = true;
-    }
-    else if (e.key === 'ArrowDown') {
-        // Move down, clamp to screenHeight
+        moved = diff !== 0;
+    } else if (e.key === 'ArrowDown') {
         const newY2 = Math.min(previewState.screenHeight, y2 + step);
         const diff = newY2 - y2;
         y2 = newY2;
         y1 += diff;
-        moved = true;
+        moved = diff !== 0;
     }
 
+    e.preventDefault();
     if (moved) {
-        e.preventDefault();
-
-        // Update DOM Style (Percentages)
-        camDiv.style.left = `${(x1 / previewState.screenWidth) * 100}%`;
-        camDiv.style.top = `${(y1 / previewState.screenHeight) * 100}%`;
-
-        // Update Dataset (Source of Truth)
-        camDiv.dataset.coords = JSON.stringify([x1, y1, x2, y2]);
-
-        // Update Visuals manually to match exactly
-        const coordsElements = camDiv.querySelectorAll('.preview-camera-coords');
-        if (coordsElements.length >= 2) {
-            coordsElements[0].textContent = `${width}x${height}px`;
-            coordsElements[1].textContent = `[${x1}, ${y1}, ${x2}, ${y2}]`;
-        }
-
-        const listItem = document.querySelector(`.preview-camera-item[data-index="${previewState.selectedCamera}"]`);
-        if (listItem) {
-            const info = listItem.querySelector('.preview-camera-item-info');
-            if (info) info.textContent = `${width}x${height}px • [${x1}, ${y1}, ${x2}, ${y2}]`;
-        }
-
+        _applyCameraVisuals(camDiv, previewState.selectedCamera, [x1, y1, x2, y2]);
         previewState.hasChanges = true;
+        updatePreviewInfo();
         updatePreviewSaveButton();
-
-        // Update manual inputs
-        const manualX = document.getElementById('manualX');
-        const manualY = document.getElementById('manualY');
-        const manualW = document.getElementById('manualWidth');
-        const manualH = document.getElementById('manualHeight');
-        if (manualX) manualX.value = x1;
-        if (manualY) manualY.value = y1;
-        if (manualW) manualW.value = width;
-        if (manualH) manualH.value = height;
     }
 });
 
-function updateCameraCoords(cameraDiv, canvasRect) {
-    const rect = cameraDiv.getBoundingClientRect();
-    const scaleX = previewState.screenWidth / canvasRect.width;
-    const scaleY = previewState.screenHeight / canvasRect.height;
-
-    const x1 = Math.round((rect.left - canvasRect.left) * scaleX);
-    const y1 = Math.round((rect.top - canvasRect.top) * scaleY);
-    const x2 = Math.round(x1 + (rect.width * scaleX));
-    const y2 = Math.round(y1 + (rect.height * scaleY));
-    const width = x2 - x1, height = y2 - y1;
-
-    const coordsElements = cameraDiv.querySelectorAll('.preview-camera-coords');
-    if (coordsElements.length >= 2) {
-        coordsElements[0].textContent = `${width}x${height}px`;
-        coordsElements[1].textContent = `[${x1}, ${y1}, ${x2}, ${y2}]`;
-    }
-
-    const index = parseInt(cameraDiv.dataset.index);
-    const listItem = document.querySelector(`.preview-camera-item[data-index="${index}"]`);
-    if (listItem) {
-        const info = listItem.querySelector('.preview-camera-item-info');
-        if (info) info.textContent = `${width}x${height}px • [${x1}, ${y1}, ${x2}, ${y2}]`;
-    }
-
-    cameraDiv.dataset.coords = JSON.stringify([x1, y1, x2, y2]);
-
-    // Update manual inputs if this is the selected camera
-    if (previewState.selectedCamera === index) {
-        document.getElementById('manualX').value = x1;
-        document.getElementById('manualY').value = y1;
-        document.getElementById('manualWidth').value = width;
-        document.getElementById('manualHeight').value = height;
-    }
-
-    updatePreviewInfo();
-}
-
 function updatePreviewInfo() {
+    if (state.currentScreenIndex === null) return;
     const screen = state.config.essentials.screens[state.currentScreenIndex];
-    const changedText = previewState.hasChanges ? ' • Modified (click Apply to save)' : '';
+    if (!screen) return;
+
+    const activeCount = screen.streams.filter(s => !s.disabled).length;
+    const changedText = previewState.hasChanges ? ' • Unapplied changes' : '';
     const resEl = document.getElementById('previewResolution');
     if (resEl) {
-        resEl.textContent = `Resolution: ${previewState.screenWidth}x${previewState.screenHeight} • ${screen.streams.length} camera${screen.streams.length !== 1 ? 's' : ''}${changedText}`;
+        resEl.textContent = `${previewState.screenWidth}x${previewState.screenHeight} • ${activeCount} active camera${activeCount !== 1 ? 's' : ''}${changedText}`;
     }
 }
 
 function updatePreviewSaveButton() {
-    const header = document.querySelector('#previewModal .modal-header');
+    const container = document.querySelector('#previewModal .preview-header-actions') || document.querySelector('#previewModal .modal-header');
+    if (!container) return;
+
     let applyBtn = document.getElementById('previewApplyBtn');
     if (previewState.hasChanges && !applyBtn) {
         applyBtn = document.createElement('button');
@@ -552,7 +671,7 @@ function updatePreviewSaveButton() {
         applyBtn.className = 'btn btn-primary';
         applyBtn.textContent = 'Apply Changes';
         applyBtn.addEventListener('click', applyPreviewChanges);
-        header.insertBefore(applyBtn, document.getElementById('previewModalOk'));
+        container.insertBefore(applyBtn, document.getElementById('previewModalOk'));
     } else if (!previewState.hasChanges && applyBtn) {
         applyBtn.remove();
     }
@@ -560,16 +679,22 @@ function updatePreviewSaveButton() {
 
 window.applyPreviewChanges = function () {
     const screen = state.config.essentials.screens[state.currentScreenIndex];
-    const canvas = document.getElementById('previewCanvas');
-    canvas.querySelectorAll('.preview-camera').forEach(cameraDiv => {
-        const index = parseInt(cameraDiv.dataset.index);
-        const coords = JSON.parse(cameraDiv.dataset.coords || '[]');
-        if (coords.length === 4) screen.streams[index].force_coordinates = coords;
-        screen.streams[index].showontop = cameraDiv.classList.contains('show-on-top');
+    if (!screen || !previewState.draftStreams) return;
+
+    previewState.draftStreams.forEach((draft, index) => {
+        const stream = screen.streams[index];
+        if (!stream) return;
+        if (draft.coords && draft.coords.length === 4) {
+            stream.force_coordinates = [...draft.coords];
+        }
+        if (draft.modifiedShowOnTop) {
+            stream.showontop = draft.showontop;
+            draft.originalShowOnTop = draft.showontop;
+            draft.modifiedShowOnTop = false;
+        }
     });
 
     state.resolution = { width: previewState.screenWidth, height: previewState.screenHeight };
-    screen.streams.forEach(stream => { delete stream._previewCoords; });
     previewState.hasChanges = false;
     updatePreviewInfo();
     updatePreviewSaveButton();
@@ -579,21 +704,25 @@ window.applyPreviewChanges = function () {
 };
 
 window.closePreviewModalDraggable = function () {
-    if (state.currentScreenIndex !== null) {
-        state.config.essentials.screens[state.currentScreenIndex].streams.forEach(s => delete s._previewCoords);
+    if (previewState.hasChanges) {
+        if (!confirm('You have unapplied layout changes. Discard them?')) {
+            return;
+        }
     }
-    document.querySelectorAll('.snap-guide').forEach(g => g.remove());
+
+    clearSnapGuides();
     const manualSection = document.getElementById('manualEntrySection');
     if (manualSection) manualSection.style.display = 'none';
 
     document.getElementById('previewModal').classList.remove('active');
     previewState.hasChanges = false;
     previewState.selectedCamera = null;
+    previewState.draftStreams = null;
     const applyBtn = document.getElementById('previewApplyBtn');
     if (applyBtn) applyBtn.remove();
 };
 
-// Event Listeners for Resolution and Grid
+// Event Listeners for Resolution, Grid, and Manual Entry
 function initPreviewControls() {
     const resPreset = document.getElementById('resPreset');
     const resWidth = document.getElementById('resWidth');
@@ -603,39 +732,36 @@ function initPreviewControls() {
     const grid = document.getElementById('previewGrid');
 
     if (!resPreset || !resWidth || !resHeight || !customInputs || !toggleGrid || !grid) return;
-
-    // Prevent multiple attachments
     if (resPreset.dataset.initialized) return;
-    resPreset.dataset.initialized = "true";
+    resPreset.dataset.initialized = 'true';
 
     resPreset.addEventListener('change', () => {
         if (resPreset.value === 'custom') {
             customInputs.style.display = 'flex';
         } else {
             customInputs.style.display = 'none';
-            const [w, h] = resPreset.value.split('x').map(n => parseInt(n));
+            const [w, h] = resPreset.value.split('x').map(n => parseInt(n, 10));
             previewState.screenWidth = w;
             previewState.screenHeight = h;
-            showScreenPreviewDraggable(); // Re-render to update coordinates scaling
             previewState.hasChanges = true;
-            updatePreviewSaveButton();
+            showScreenPreviewDraggable();
         }
     });
 
     const handleCustomRes = () => {
-        previewState.screenWidth = parseInt(resWidth.value) || 1920;
-        previewState.screenHeight = parseInt(resHeight.value) || 1080;
-        showScreenPreviewDraggable();
+        const w = parseInt(resWidth.value, 10);
+        const h = parseInt(resHeight.value, 10);
+        previewState.screenWidth = Number.isFinite(w) && w >= 100 ? w : 1920;
+        previewState.screenHeight = Number.isFinite(h) && h >= 100 ? h : 1080;
         previewState.hasChanges = true;
-        updatePreviewSaveButton();
+        showScreenPreviewDraggable();
     };
 
     resWidth.addEventListener('change', handleCustomRes);
     resHeight.addEventListener('change', handleCustomRes);
 
     toggleGrid.addEventListener('change', () => {
-        if (toggleGrid.checked) grid.classList.add('active');
-        else grid.classList.remove('active');
+        grid.classList.toggle('active', toggleGrid.checked);
     });
 
     // Manual Entry Listeners
@@ -650,29 +776,26 @@ function initPreviewControls() {
         const camDiv = document.querySelector(`.preview-camera[data-index="${previewState.selectedCamera}"]`);
         if (!camDiv) return;
 
-        const x = parseInt(manualX.value) || 0;
-        const y = parseInt(manualY.value) || 0;
-        const w = parseInt(manualW.value) || 100;
-        const h = parseInt(manualH.value) || 100;
+        const x = parseInt(manualX.value, 10);
+        const y = parseInt(manualY.value, 10);
+        const w = parseInt(manualW.value, 10);
+        const h = parseInt(manualH.value, 10);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
 
         const x1 = Math.max(0, Math.min(x, previewState.screenWidth - 10));
         const y1 = Math.max(0, Math.min(y, previewState.screenHeight - 10));
-        const x2 = Math.max(x1 + 10, Math.min(x1 + w, previewState.screenWidth));
-        const y2 = Math.max(y1 + 10, Math.min(y1 + h, previewState.screenHeight));
+        const x2 = Math.max(x1 + 10, Math.min(x1 + Math.max(10, w), previewState.screenWidth));
+        const y2 = Math.max(y1 + 10, Math.min(y1 + Math.max(10, h), previewState.screenHeight));
 
+        // Update canvas & sidebar without clobbering the user's cursor in the focused input
         const width = x2 - x1;
         const height = y2 - y1;
-
-        // Update DOM Style (Percentages)
         camDiv.style.left = `${(x1 / previewState.screenWidth) * 100}%`;
         camDiv.style.top = `${(y1 / previewState.screenHeight) * 100}%`;
         camDiv.style.width = `${(width / previewState.screenWidth) * 100}%`;
         camDiv.style.height = `${(height / previewState.screenHeight) * 100}%`;
-
-        // Update Dataset
         camDiv.dataset.coords = JSON.stringify([x1, y1, x2, y2]);
 
-        // Update Visuals
         const coordsElements = camDiv.querySelectorAll('.preview-camera-coords');
         if (coordsElements.length >= 2) {
             coordsElements[0].textContent = `${width}x${height}px`;
@@ -685,7 +808,12 @@ function initPreviewControls() {
             if (info) info.textContent = `${width}x${height}px • [${x1}, ${y1}, ${x2}, ${y2}]`;
         }
 
+        if (previewState.draftStreams && previewState.draftStreams.has(previewState.selectedCamera)) {
+            previewState.draftStreams.get(previewState.selectedCamera).coords = [x1, y1, x2, y2];
+        }
+
         previewState.hasChanges = true;
+        updatePreviewInfo();
         updatePreviewSaveButton();
     };
 
@@ -699,26 +827,18 @@ function initPreviewControls() {
             const camDiv = document.querySelector(`.preview-camera[data-index="${previewState.selectedCamera}"]`);
             if (!camDiv) return;
 
-            if (manualTop.checked) {
-                camDiv.classList.add('show-on-top');
-                camDiv.style.borderColor = 'var(--warning-color)';
-            } else {
-                camDiv.classList.remove('show-on-top');
-                camDiv.style.borderColor = 'var(--primary-color)';
+            camDiv.classList.toggle('show-on-top', manualTop.checked);
+            if (previewState.draftStreams && previewState.draftStreams.has(previewState.selectedCamera)) {
+                const draft = previewState.draftStreams.get(previewState.selectedCamera);
+                draft.showontop = manualTop.checked;
+                draft.modifiedShowOnTop = true;
             }
 
             previewState.hasChanges = true;
+            updatePreviewInfo();
             updatePreviewSaveButton();
         });
     }
 }
-
-// Re-initialize controls when modal is shown 
-// This ensures they are ready even if modal was injected or DOM changed
-const originalShowPreview = window.showScreenPreviewDraggable;
-window.showScreenPreviewDraggable = function () {
-    originalShowPreview.apply(this, arguments);
-    initPreviewControls();
-};
 
 document.addEventListener('DOMContentLoaded', initPreviewControls);
