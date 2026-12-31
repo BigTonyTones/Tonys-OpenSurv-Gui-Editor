@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tonys OpenSurv Manager 2.1 - Backend Server
+Tonys OpenSurv Manager 2.2 - Backend Server
 Provides API endpoints for managing monitor1.yml and restarting OpenSurv
 """
 
@@ -21,7 +21,7 @@ import uuid
 
 from updater import GitHubUpdater
 
-VERSION = "2.1"
+VERSION = "2.2"
 PROGRAM_NAME = f"Tonys OpenSurv Manager {VERSION}"
 REPO_OWNER = "BigTonyTones"
 REPO_NAME = "Tonys-OpenSurv-Gui-Editor"

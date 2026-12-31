@@ -1,4 +1,4 @@
-# Tonys OpenSurv Manager 2.1
+# Tonys OpenSurv Manager 2.2
 
 > [!TIP]
 > **Recommended:** Run [**Tonys OpenSurv Pro**](https://github.com/BigTonyTones/OpenSurvPro) (`https://github.com/BigTonyTones/OpenSurvPro`) — a heavily tuned version of OpenSurv built for smooth, reliable performance. It already includes this GUI manager out of the box, along with a full remote web dashboard, live stream monitoring, and system telemetry.

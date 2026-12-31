@@ -606,7 +606,6 @@ function renderCamerasList() {
             card.className = `camera-card ${stream.disabled ? 'disabled' : ''}`;
 
             const badges = [];
-            if (stream.imageurl) badges.push('<span class="camera-badge accent">Image</span>');
 
             let sizeLabel = 'Auto Grid';
             if (Array.isArray(stream.force_coordinates) && stream.force_coordinates.length === 4) {
@@ -615,9 +614,81 @@ function renderCamerasList() {
                 badges.push(`<span class="camera-badge mono">[${x1}, ${y1}, ${x2}, ${y2}]</span>`);
             }
 
-            if (stream.probe_timeout) badges.push(`<span class="camera-badge mono">${escapeHtml(stream.probe_timeout)}s timeout</span>`);
+            // Build overlay feature buttons shown on top of the camera image only when enabled
+            const featureButtons = [];
+            if (stream.enableaudio) {
+                featureButtons.push(`
+                    <button type="button" class="media-pill media-feature-btn audio" data-feature="audio" title="Audio enabled — click to disable">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                        </svg>
+                        Audio
+                    </button>
+                `);
+            }
+            if (stream.showontop) {
+                featureButtons.push(`
+                    <button type="button" class="media-pill media-feature-btn ontop" data-feature="showontop" title="Always on Top enabled — click to disable">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="2" y="3" width="20" height="14" rx="2"/>
+                            <rect x="12" y="9" width="7" height="5" rx="1" fill="currentColor" stroke="none"/>
+                        </svg>
+                        Always on Top
+                    </button>
+                `);
+            }
+            if (stream.imageurl) {
+                featureButtons.push(`
+                    <button type="button" class="media-pill media-feature-btn imageurl" data-feature="imageurl" title="Static Image URL enabled — click to edit">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                            <circle cx="8.5" cy="8.5" r="1.5"/>
+                            <polyline points="21 15 16 10 5 21"/>
+                        </svg>
+                        Image URL
+                    </button>
+                `);
+            }
+            if (stream.freeform_advanced_mpv_options) {
+                featureButtons.push(`
+                    <button type="button" class="media-pill media-feature-btn mpv" data-feature="edit" title="MPV Options: ${escapeHtml(stream.freeform_advanced_mpv_options)} — click to edit">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="4 17 10 11 4 5"/>
+                            <line x1="12" y1="19" x2="20" y2="19"/>
+                        </svg>
+                        MPV Options
+                    </button>
+                `);
+            }
+            if (stream.probe_timeout || stream.timeout_waiting_for_init_stream) {
+                const timeoutParts = [];
+                if (stream.probe_timeout) timeoutParts.push(`Probe ${stream.probe_timeout}s`);
+                if (stream.timeout_waiting_for_init_stream) timeoutParts.push(`Init ${stream.timeout_waiting_for_init_stream}s`);
+                featureButtons.push(`
+                    <button type="button" class="media-pill media-feature-btn timeout" data-feature="edit" title="${escapeHtml(timeoutParts.join(' • '))} — click to edit">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="9"/>
+                            <polyline points="12 7 12 12 15 15"/>
+                        </svg>
+                        ${escapeHtml(timeoutParts.join(' / '))}
+                    </button>
+                `);
+            }
             if (stream.alternate_urls && stream.alternate_urls.length > 0) {
-                badges.push(`<span class="camera-badge">${stream.alternate_urls.length} Alt URL${stream.alternate_urls.length > 1 ? 's' : ''}</span>`);
+                const altCount = stream.alternate_urls.length;
+                featureButtons.push(`
+                    <button type="button" class="media-pill media-feature-btn alturls" data-feature="edit" title="${altCount} saved alternate URL${altCount > 1 ? 's' : ''} — click to manage">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="17 1 21 5 17 9"/>
+                            <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                            <polyline points="7 23 3 19 7 15"/>
+                            <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                        </svg>
+                        ${altCount} Alt URL${altCount > 1 ? 's' : ''}
+                    </button>
+                `);
             }
 
             const displayName = stream.name || `Camera ${index + 1}`;
@@ -641,15 +712,14 @@ function renderCamerasList() {
                 <div class="camera-media">
                     ${mediaHtml}
                     <div class="camera-media-overlay">
-                        <div class="media-pill-group">
+                        <div class="camera-media-top">
                             <span class="media-pill">
                                 <span class="status-dot ${stream.disabled ? 'off' : ''}"></span>
                                 ${stream.disabled ? 'Disabled' : 'Active'}
                             </span>
-                            ${stream.showontop ? '<span class="media-pill pip">PiP</span>' : ''}
-                            ${stream.enableaudio ? '<span class="media-pill">Audio</span>' : ''}
+                            <span class="media-pill mono">${escapeHtml(sizeLabel)}</span>
                         </div>
-                        <span class="media-pill mono">${escapeHtml(sizeLabel)}</span>
+                        ${featureButtons.length > 0 ? `<div class="camera-media-bottom">${featureButtons.join('')}</div>` : ''}
                     </div>
                 </div>
                 <div class="camera-body">
@@ -714,6 +784,28 @@ function renderCamerasList() {
                     showToast('Camera Updated', `${stream.name || `Camera ${index + 1}`} ${e.target.checked ? 'enabled' : 'disabled'}`, 'success');
                 });
             }
+
+            // Feature overlay buttons on the camera image
+            card.querySelectorAll('.media-feature-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const feature = btn.dataset.feature;
+                    const camLabel = stream.name || `Camera ${index + 1}`;
+                    if (feature === 'audio') {
+                        stream.enableaudio = false;
+                        markAsChanged();
+                        renderCamerasList();
+                        showToast('Audio Disabled', `Disabled audio on ${camLabel}`, 'info');
+                    } else if (feature === 'showontop') {
+                        stream.showontop = false;
+                        markAsChanged();
+                        renderCamerasList();
+                        showToast('Always on Top Disabled', `Disabled Always on Top on ${camLabel}`, 'info');
+                    } else {
+                        editCamera(index);
+                    }
+                });
+            });
 
             fragment.appendChild(card);
         } catch (err) {
@@ -1609,7 +1701,7 @@ async function checkForUpdates() {
         const data = await response.json();
 
         const versionEl = document.getElementById('currentVersionDisplay');
-        const currentVersion = data.current_version || (versionEl ? versionEl.textContent : '2.1');
+        const currentVersion = data.current_version || (versionEl ? versionEl.textContent : '2.2');
         if (versionEl) {
             versionEl.textContent = currentVersion;
         }
