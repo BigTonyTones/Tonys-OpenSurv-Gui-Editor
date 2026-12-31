@@ -1,7 +1,7 @@
 # Tonys OpenSurv Manager 2.1
 
 > [!TIP]
-> **Recommended:** Run [**Tonys OpenSurv Pro**](https://github.com/BigTonyTones/OpenSurvPro) (`https://github.com/BigTonyTones/OpenSurvPro`) — a highly tweaked, optimized version of OpenSurv built to run optimally. It already includes this GUI manager out of the box, along with a full remote web dashboard, live stream monitoring, and system telemetry.
+> **Recommended:** Run [**Tonys OpenSurv Pro**](https://github.com/BigTonyTones/OpenSurvPro) (`https://github.com/BigTonyTones/OpenSurvPro`) — a heavily tuned version of OpenSurv built for smooth, reliable performance. It already includes this GUI manager out of the box, along with a full remote web dashboard, live stream monitoring, and system telemetry.
 
 This is a GUI tool I made to help manage Opensurv YML config files. It's built for Linux but works on Windows too if you just want to edit files.
 
